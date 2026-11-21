@@ -23,9 +23,9 @@ const assistant = Assistant({
   subsets: ["hebrew", "latin"],
 });
 
-// כתובת האתר בפרודקשן טרם נקבעה סופית — ברירת מחדל זמנית (placeholder) עד שתסופק
-// כתובת דומיין רשמית; ניתן לדרוס דרך משתנה הסביבה NEXT_PUBLIC_SITE_URL.
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.majida-beaute.co.il";
+// כתובת הדומיין הרשמי של האתר (נקבע ע"י הבעלים, 2026-11-21);
+// ניתן לדרוס דרך משתנה הסביבה NEXT_PUBLIC_SITE_URL.
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.majida-beauty.online";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
