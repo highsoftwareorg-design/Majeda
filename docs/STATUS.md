@@ -6,12 +6,15 @@
 
 ## איפה אנחנו
 
-- **פרודקשן** (https://www.majida-beauty.online, פרויקט Vercel `majida-beaute`): מריץ את הקוד עד הקומיט `b32bba5`. WhatsApp במצב mock. אין שליחה אמיתית.
+- **פרודקשן** (https://www.majida-beauty.online, פרויקט Vercel `majida-beaute`): WhatsApp במצב mock (`WHATSAPP_MODE` לא מוגדר). אין שליחה אמיתית. הבעלים פרסה ב-2026-12-01 כמה פעמים מהתיקייה המקומית (`vercel --prod`), כך שהפריסה האחרונה כוללת קוד מסעיף 14 שנכתב לפני הקומיט האחרון. **נדרשת פריסה אחרונה נקייה מהענף `wip/whatsapp-templates` אחרי אישור Meta.**
+- **תבניות WhatsApp: 7 תבניות נוצרו ב-Twilio והוגשו ל-Meta ב-2026-12-02 (סטטוס PENDING)**: appointment_reminder_24h, appointment_reminder_3h, post_treatment_followup, promo_general, admin_daily_followups, consent_signing_link, appointment_confirmation. הבעלים אישרה את הנוסחים וההגשה. לבדוק סטטוס: `set -a; . ./.env.local; set +a; npx tsx scripts/whatsapp-templates.ts sync`. סיכון ידוע: Meta עשויה לדחות או לסווג מחדש תבניות עם URL בתוך משתנה (consent_signing_link, כתובת עם Waze בתבניות התזכורת). תבנית שנדחתה לא נערכת, מגישים נוסח חדש בשם `_v2`.
+- **משתני Twilio בפרודקשן (Vercel) נוספו** ב-2026-12-01: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM, TWILIO_WEBHOOK_URL, CLINIC_ADDRESS. **`WHATSAPP_MODE=real` עדיין לא הוגדר**, ויוגדר רק אחרי אישור Meta והודעת בדיקה.
+- **cron-job.org:** הבעלים הגדירה job עם `CRON_SECRET` חדש וקיבלה 200. מדריך ב-`docs/cron-setup.md`.
 - **סעיף 14 (תבניות WhatsApp מאושרות, PLAN §14)**: הקוד נכתב ועובר בדיקות מול mocks בלבד (tsc נקי, 1755 בדיקות עברו). הקוד נמצא בענף **`wip/whatsapp-templates`** (לא ב-`main`). לעבוד מהענף הזה, ולמזג ל-`main` רק אחרי הפעלה מוצלחת.
 - **מיגרציית DB של סעיף 14 כבר הורצה בפרודקשן** (2026-12-01, 8 עמודות נוספו ואומתו ב-Neon; DB משותף ללוקאל ולפרודקשן). היא תואמת לאחור, והקוד הישן ממשיך לעבוד.
-- **התזכורת היומית לבעלים (FR-FU-07) נשלחת ב-WhatsApp דרך תבנית `admin_daily_followups`; אין מייל.** (PLAN §15; מודול המייל נמחק ב-15.6.) הנמען הוא מספר המרפאה מ-`CLINIC_WHATSAPP_URL` (`+972507880006`), או `ADMIN_REMINDER_PHONE` (E.164, עקיפה אופציונלית בפרודקשן). **לא** משתמשים ב-`ADMIN_PHONE` (זה מספר בדיקות קמפיין בלבד). התבנית **ממתינה לאישור הבעלים של הנוסח** ולא הוגשה ל-Meta. ההודעה נשלחת רק כשמספר המשימות הפתוחות > 0.
+- **התזכורת היומית לבעלים (FR-FU-07) נשלחת ב-WhatsApp דרך תבנית `admin_daily_followups`; אין מייל.** (PLAN §15; מודול המייל נמחק ב-15.6.) הנמען הוא מספר המרפאה מ-`CLINIC_WHATSAPP_URL` (`+972507880006`), או `ADMIN_REMINDER_PHONE` (E.164, עקיפה אופציונלית בפרודקשן). **לא** משתמשים ב-`ADMIN_PHONE` (זה מספר בדיקות קמפיין בלבד). התבנית הוגשה ל-Meta ב-2026-12-02 וממתינה לאישור (PENDING). ההודעה נשלחת רק כשמספר המשימות הפתוחות > 0.
 - **הגדרות Twilio Console:** ה-webhook ו-status callback של השולח `+972559223456` הוגדרו ל-`https://www.majida-beauty.online/api/whatsapp/webhook` (2026-12-01, ללא Messaging Service).
-- **לא בוצע ואסור לבצע ללא אישור מפורש של הבעלים**: מיגרציית DB, הגשת תבניות ל-Meta, משתני Twilio ב-Vercel, פריסה, הודעת בדיקה אמיתית.
+- **לא בוצע ואסור לבצע ללא אישור מפורש של הבעלים**: `WHATSAPP_MODE=real`, הודעת בדיקה אמיתית, פריסה לפרודקשן (מריצה הבעלים בלבד), מיגרציות נוספות.
 
 ## מה נותר לסגירת סעיף 14 (PLAN 14.9), בסדר הזה
 
