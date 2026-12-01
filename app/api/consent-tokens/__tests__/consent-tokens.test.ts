@@ -7,7 +7,9 @@
  * 1. POST תקין → prisma.signedConsent.create נקרא עם signingToken (UUID) ו-signingTokenExpiresAt ~72 שעות.
  * 2. הודעה נוצרת עם sourceType='consent'.
  * 3. קישור החתימה (signingUrl) מכיל '/sign/' + UUID.
- * 4. whatsappService.sendTemplate נקרא עם ה-URL של הטוקן.
+ * 4. sendTemplatedMessage נקרא עם templateName='consent_signing_link', clientId וה-URL של הטוקן
+ *    (ולא whatsappService.sendTemplate ישירות) — §16.2.
+ * 4א. כשל שליחה (ok:false) → התגובה 201 עם אותה צורה; ללא טלפון → אין שליחה.
  * 5. אידמפוטנטיות: POST שני עם אותם פרמטרים מחזיר existing:true ולא יוצר רשומות חדשות.
  * 6. clientId חסר → 400.
  * 7. לקוח/ה לא נמצאו → 404.
@@ -32,6 +34,7 @@ const {
   mockSignedConsentCreate,
   mockMessageCreate,
   mockSendTemplate,
+  mockSendTemplatedMessage,
 } = vi.hoisted(() => ({
   mockSignedConsentFindFirst: vi.fn(),
   mockClientFindUnique: vi.fn(),
@@ -39,6 +42,7 @@ const {
   mockSignedConsentCreate: vi.fn(),
   mockMessageCreate: vi.fn(),
   mockSendTemplate: vi.fn(),
+  mockSendTemplatedMessage: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({
@@ -74,10 +78,15 @@ vi.mock("@/lib/db/prisma", () => ({
   },
 }));
 
+// הנתיב הישיר ל-WhatsAppService לא בשימוש עוד — נשמר כמוק כדי לוודא שלא נקרא
 vi.mock("@/lib/whatsapp/index", () => ({
   whatsappService: {
     sendTemplate: mockSendTemplate,
   },
+}));
+
+vi.mock("@/lib/whatsapp/send-with-template", () => ({
+  sendTemplatedMessage: mockSendTemplatedMessage,
 }));
 
 // ---------------------------------------------------------------------------
@@ -160,8 +169,12 @@ describe("POST /api/consent-tokens", () => {
     mockSignedConsentCreate.mockResolvedValue(MOCK_SIGNED_CONSENT);
     mockMessageCreate.mockResolvedValue(MOCK_MESSAGE);
 
-    // שליחת WhatsApp מוצלחת
-    mockSendTemplate.mockResolvedValue({ success: true });
+    // שליחת WhatsApp מוצלחת (דרך העזר המאוחד)
+    mockSendTemplatedMessage.mockResolvedValue({
+      ok: true,
+      path: "free_text",
+      externalId: "ext-1",
+    });
   });
 
   // ---- בדיקה 1: POST תקין יוצר SignedConsent עם signingToken ו-signingTokenExpiresAt ----
@@ -229,23 +242,71 @@ describe("POST /api/consent-tokens", () => {
 
   // ---- בדיקה 4: whatsappService.sendTemplate נקרא עם ה-URL של הטוקן ----
 
-  it("whatsappService.sendTemplate נקרא עם signingUrl המכיל את הטוקן", async () => {
+  it("sendTemplatedMessage נקרא עם templateName, clientId, messageId, to והקישור המלא", async () => {
     const req = makeRequest({ clientId: "client-1", templateId: "template-1" });
 
     await POST(req);
 
-    expect(mockSendTemplate).toHaveBeenCalledOnce();
-    const callArg = mockSendTemplate.mock.calls[0][0];
+    expect(mockSendTemplatedMessage).toHaveBeenCalledOnce();
+    const callArg = mockSendTemplatedMessage.mock.calls[0][0];
 
-    // variables.url צריך להכיל '/sign/'
-    expect(callArg.variables.url).toContain("/sign/");
-    expect(callArg.variables.url).toMatch(/\/sign\/[0-9a-f-]{36}/i);
-
-    // phone של הלקוח
+    expect(callArg.templateName).toBe("consent_signing_link");
+    expect(callArg.clientId).toBe(MOCK_CLIENT.id);
+    expect(callArg.messageId).toBe(MOCK_MESSAGE.id);
     expect(callArg.to).toBe(MOCK_CLIENT.phone);
 
-    // שם תבנית
-    expect(callArg.templateName).toBe("consent_signing_link");
+    // values לפי מפתחות סמנטיים; signingUrl מכיל '/sign/' + הטוקן שנוצר
+    expect(callArg.values.firstName).toBe(MOCK_CLIENT.firstName);
+    expect(callArg.values.signingUrl).toMatch(/\/sign\/[0-9a-f-]{36}$/i);
+    const createdToken = mockSignedConsentCreate.mock.calls[0][0].data.signingToken;
+    expect(callArg.values.signingUrl).toBe(`https://localhost:3000/sign/${createdToken}`);
+  });
+
+  it("אין קריאה ישירה ל-whatsappService.sendTemplate", async () => {
+    const req = makeRequest({ clientId: "client-1", templateId: "template-1" });
+
+    const res = await POST(req);
+
+    expect(res.status).toBe(201);
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("שם לקוחה חסר → firstName מקבל fallback 'לקוחה יקרה'", async () => {
+    mockClientFindUnique.mockResolvedValue({ ...MOCK_CLIENT, firstName: "  " });
+    const req = makeRequest({ clientId: "client-1", templateId: "template-1" });
+
+    await POST(req);
+
+    expect(mockSendTemplatedMessage.mock.calls[0][0].values.firstName).toBe("לקוחה יקרה");
+  });
+
+  it("כשל שליחה (ok:false) → הטוקן נוצר והתגובה 201 עם אותה צורה", async () => {
+    mockSendTemplatedMessage.mockResolvedValue({
+      ok: false,
+      errorCode: "no_approved_template",
+      errorMessage: "אין תבנית מאושרת והלקוח/ה מחוץ לחלון 24 שעות",
+    });
+    const req = makeRequest({ clientId: "client-1", templateId: "template-1" });
+
+    const res = await POST(req);
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual(["signedConsentId", "signingToken"]);
+    expect(body.signingToken).toMatch(UUID_REGEX);
+    expect(body.signedConsentId).toBe(MOCK_SIGNED_CONSENT.id);
+    expect(mockSignedConsentCreate).toHaveBeenCalledOnce();
+  });
+
+  it("ללא טלפון ללקוח/ה → לא נקרא sendTemplatedMessage, והתגובה 201", async () => {
+    mockClientFindUnique.mockResolvedValue({ ...MOCK_CLIENT, phone: null });
+    const req = makeRequest({ clientId: "client-1", templateId: "template-1" });
+
+    const res = await POST(req);
+
+    expect(res.status).toBe(201);
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockSendTemplatedMessage).not.toHaveBeenCalled();
   });
 
   // ---- בדיקה 5: אידמפוטנטיות ----

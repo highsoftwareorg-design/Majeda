@@ -42,7 +42,6 @@ export class MockWhatsAppService implements WhatsAppService {
 
     console.info(
       "[WhatsApp Mock] הודעה מדומה (לא נשלחה בפועל):\n" +
-        `  To:       ${to}\n` +
         `  Template: ${templateName}\n` +
         `  Body:     ${composedBody}\n` +
         `  MockSID:  ${mockSid}\n` +

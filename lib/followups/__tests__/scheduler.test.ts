@@ -30,6 +30,7 @@ const {
   mockMessageUpdateMany,
   mockAdminTaskFindFirst,
   mockAdminTaskCreate,
+  mockAdminTaskDelete,
   mockSendTemplate,
   mockIsQuietHour,
   mockIsShabbat,
@@ -42,6 +43,7 @@ const {
   mockMessageUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
   mockAdminTaskFindFirst: vi.fn().mockResolvedValue(null),
   mockAdminTaskCreate: vi.fn().mockResolvedValue({ id: "task-1" }),
+  mockAdminTaskDelete: vi.fn().mockResolvedValue({}),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_WA_123" }),
   mockIsQuietHour: vi.fn().mockReturnValue(false),
   mockIsShabbat: vi.fn().mockReturnValue(false),
@@ -64,6 +66,7 @@ vi.mock("@/lib/db/prisma", () => ({
     adminTask: {
       findFirst: mockAdminTaskFindFirst,
       create: mockAdminTaskCreate,
+      delete: mockAdminTaskDelete,
     },
   },
 }));
@@ -362,6 +365,201 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       expect(mockSendTemplate).not.toHaveBeenCalled();
       expect(mockAdminTaskCreate).not.toHaveBeenCalled();
       expect(result.skipped).toBe(1);
+    });
+  });
+
+  // ════════════════════════════════════════════════════════
+  // 7. Task 16.7 — חסינות כפילות: ריצות עוקבות ומקבילות
+  //    מסד בזיכרון (מוקים בלבד): Message + AdminTask נשמרים במערך, והמסננים מדמים Prisma.
+  //    מקביליות = Promise.all על שתי קריאות ל-processFollowUps (שתי הריצות מתקדמות בהתאמה).
+  // ════════════════════════════════════════════════════════
+
+  describe("16.7 — חסינות כפילות (ריצות עוקבות ומקביליות)", () => {
+    type FakeRow = { id: string; createdAt: Date } & Record<string, unknown>;
+
+    /** מסנן בסגנון Prisma: ערך שווה, { not }, { in }. */
+    function rowMatches(row: FakeRow, where: Record<string, unknown>): boolean {
+      return Object.entries(where).every(([key, expected]) => {
+        const actual = row[key];
+        if (expected && typeof expected === "object") {
+          const cond = expected as { not?: unknown; in?: unknown[] };
+          if ("not" in cond) return actual !== cond.not;
+          if ("in" in cond) return (cond.in ?? []).includes(actual);
+        }
+        return actual === expected;
+      });
+    }
+
+    /** סדר דטרמיניסטי (createdAt, id) — כמו orderBy בשאילתות הייצור. */
+    function byCreatedThenId(a: FakeRow, b: FakeRow): number {
+      return a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id);
+    }
+
+    /** מתקין מסד בזיכרון למוקים של Message / AdminTask. כל שורה חדשה מקבלת createdAt מונוטוני. */
+    function installFakeDb() {
+      const messages: FakeRow[] = [];
+      const tasks: FakeRow[] = [];
+      let seq = 0;
+      const BASE = Date.UTC(2026, 10, 7, 10, 0, 0);
+
+      mockMessageCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+        const n = ++seq;
+        const row: FakeRow = { ...data, id: `msg-${n}`, createdAt: new Date(BASE + n) };
+        messages.push(row);
+        return { id: row.id };
+      });
+      mockMessageFindFirst.mockImplementation(
+        async ({ where }: { where: Record<string, unknown> }) => {
+          const hit = messages.filter((r) => rowMatches(r, where)).sort(byCreatedThenId)[0];
+          return hit ? { id: hit.id } : null;
+        }
+      );
+      mockMessageUpdateMany.mockImplementation(
+        async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          let count = 0;
+          for (const row of messages) {
+            if (rowMatches(row, where)) {
+              Object.assign(row, data);
+              count++;
+            }
+          }
+          return { count };
+        }
+      );
+      mockAdminTaskCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+        const n = ++seq;
+        const row: FakeRow = { ...data, id: `task-${n}`, createdAt: new Date(BASE + n) };
+        tasks.push(row);
+        return { id: row.id };
+      });
+      mockAdminTaskFindFirst.mockImplementation(
+        async ({ where }: { where: Record<string, unknown> }) => {
+          const hit = tasks.filter((r) => rowMatches(r, where)).sort(byCreatedThenId)[0];
+          return hit ? { id: hit.id } : null;
+        }
+      );
+      mockAdminTaskDelete.mockImplementation(async ({ where }: { where: { id: string } }) => {
+        const idx = tasks.findIndex((t) => t.id === where.id);
+        if (idx >= 0) tasks.splice(idx, 1);
+        return { id: where.id };
+      });
+
+      return { messages, tasks };
+    }
+
+    const followUpWith = (id: string, recipientType: string) => ({
+      ...CLIENT_FOLLOW_UP,
+      id,
+      rule: { ...CLIENT_FOLLOW_UP.rule, recipientType },
+    });
+
+    /** מספר עדכוני מעקב שמכילים status=SENT (לבדיקה שרק הזוכה סוגר את המעקב). */
+    const sentUpdates = () =>
+      mockFollowUpUpdate.mock.calls.filter((call) => call[0]?.data?.status === "SENT");
+
+    beforeEach(() => {
+      installFakeDb();
+    });
+
+    // ── ריצות עוקבות (sequential) ──────────────────────────────────────────
+
+    it("ריצה ראשונה שולחת פעם אחת ומקשרת את messageId למעקב", async () => {
+      mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+      const result = await processFollowUps();
+
+      expect(mockSendTemplate).toHaveBeenCalledOnce();
+      expect(result.sentToClient).toBe(1);
+      const linkCall = mockFollowUpUpdate.mock.calls.find((call) => call[0]?.data?.messageId);
+      expect(linkCall).toBeDefined();
+      expect(linkCall![0].data.messageId).toBe("msg-1");
+    });
+
+    it("ריצה שנייה על אותו מעקב (messageId עדיין ריק באובייקט) → לא שולחת, מקשרת להודעה הקיימת ומסמנת SENT", async () => {
+      mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+      await processFollowUps();
+      mockFollowUpUpdate.mockClear();
+      const second = await processFollowUps();
+
+      expect(mockSendTemplate).toHaveBeenCalledOnce(); // רק מהריצה הראשונה
+      expect(second.sentToClient).toBe(0);
+      expect(second.skipped).toBe(1);
+      const linkCall = mockFollowUpUpdate.mock.calls.find((call) => call[0]?.data?.messageId);
+      expect(linkCall![0].data.messageId).toBe("msg-1");
+      expect(sentUpdates()).toHaveLength(1);
+    });
+
+    it("הודעה FAILED קודמת אינה חוסמת ניסיון חוזר — נשלחת פעם אחת", async () => {
+      const { messages } = installFakeDb();
+      messages.push({
+        id: "msg-old",
+        createdAt: new Date(0),
+        clientId: MOCK_CLIENT.id,
+        direction: "outbound",
+        sourceType: "follow_up",
+        sourceId: CLIENT_FOLLOW_UP.id,
+        status: "FAILED",
+      });
+      mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+      const result = await processFollowUps();
+
+      expect(mockSendTemplate).toHaveBeenCalledOnce();
+      expect(result.sentToClient).toBe(1);
+    });
+
+    it("אדמין — ריצה שנייה לא יוצרת משימה נוספת ולא סופרת אותה", async () => {
+      mockFollowUpFindMany.mockResolvedValue([ADMIN_FOLLOW_UP]);
+
+      const first = await processFollowUps();
+      const second = await processFollowUps();
+
+      expect(mockAdminTaskCreate).toHaveBeenCalledOnce();
+      expect(first.adminTasksCreated).toBe(1);
+      expect(second.adminTasksCreated).toBe(0);
+    });
+
+    // ── ריצות מקבילות (concurrent) ─────────────────────────────────────────
+
+    it("מקביליות — שתי ריצות על מעקב client → שליחה אחת בלבד; המפסידה מסומנת FAILED (duplicate_run)", async () => {
+      const { messages } = installFakeDb();
+      mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+      const [r1, r2] = await Promise.all([processFollowUps(), processFollowUps()]);
+
+      expect(mockSendTemplate).toHaveBeenCalledOnce();
+      expect(r1.sentToClient + r2.sentToClient).toBe(1);
+      const duplicates = messages.filter((m) => m.errorCode === "duplicate_run");
+      expect(duplicates).toHaveLength(1);
+      expect(duplicates[0].status).toBe("FAILED");
+      expect(messages.filter((m) => m.status !== "FAILED")).toHaveLength(1);
+      // המפסידה לא סוגרת את המעקב — רק הזוכה (כלומר SENT פעם אחת)
+      expect(sentUpdates()).toHaveLength(1);
+    });
+
+    it("מקביליות — recipientType=both → שליחה אחת, משימה אחת, ללא כפילות ב-adminTasksCreated", async () => {
+      const { tasks } = installFakeDb();
+      mockFollowUpFindMany.mockResolvedValue([followUpWith("followup-both", "both")]);
+
+      const [r1, r2] = await Promise.all([processFollowUps(), processFollowUps()]);
+
+      expect(mockSendTemplate).toHaveBeenCalledOnce();
+      // אם שתי הריצות יצרו משימה במקביל, המפסידה מוחקת את שורתה; בכל מקרה נשארת משימה אחת
+      expect(tasks).toHaveLength(1);
+      expect(r1.adminTasksCreated + r2.adminTasksCreated).toBe(1);
+      expect(sentUpdates().length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("מקביליות — admin-only → משימה OPEN אחת בלבד; adminTasksCreated סה\"כ = 1", async () => {
+      const { tasks } = installFakeDb();
+      mockFollowUpFindMany.mockResolvedValue([ADMIN_FOLLOW_UP]);
+
+      const [r1, r2] = await Promise.all([processFollowUps(), processFollowUps()]);
+
+      expect(tasks).toHaveLength(1);
+      expect(mockSendTemplate).not.toHaveBeenCalled();
+      expect(r1.adminTasksCreated + r2.adminTasksCreated).toBe(1);
     });
   });
 });

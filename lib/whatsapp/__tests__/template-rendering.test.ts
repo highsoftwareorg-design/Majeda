@@ -1,6 +1,8 @@
 /**
  * lib/whatsapp/__tests__/template-rendering.test.ts
- * Task 14.3 (תיקוני בעלים 2026-11-21) — רינדור ארבע הגופים עם ערכי דוגמה מציאותיים.
+ * Task 14.3 (תיקוני בעלים 2026-11-21) — רינדור הגופים עם ערכי דוגמה מציאותיים.
+ * §15: נוספה תבנית admin_daily_followups (משתנה openTaskCount, בלי שם לקוחה).
+ * §16.1: נוספו consent_signing_link (משתנה signingUrl) ו-appointment_confirmation.
  *
  * הרינדור כאן הוא מדומה (החלפת {{n}} לפי variableMap), בלי שליחה ובלי רשת.
  * תרחישים:
@@ -48,6 +50,8 @@ function sharedValues(firstName: string | null, treatmentName: string): Record<s
     address: "רחוב הדוגמה 1, כרמיאל",
     offerText: "10% הנחה על טיפולי פנים עד סוף החודש",
     offerLink: CLINIC_WHATSAPP_URL,
+    openTaskCount: "3",
+    signingUrl: "https://www.majida-beauty.online/sign/abc123",
   };
 }
 
@@ -136,10 +140,31 @@ describe("רינדור תבניות WhatsApp (ערכים מציאותיים)", (
     expect(render(def, sharedValues("דנה", "טיפול פנים"))).toContain("מתחיל היום בשעה 10:00");
   });
 
-  it("שם לקוחה חסר: ההודעה נפתחת ב'שלום לקוחה יקרה,'", () => {
-    for (const def of TEMPLATE_DEFINITIONS) {
-      expect(render(def, sharedValues(null, "הסרת שיער בלייזר"))).toMatch(/^שלום לקוחה יקרה,/);
+  it("שם לקוחה חסר: ההודעה נפתחת ב'שלום לקוחה יקרה,' (לתבניות שמשתמשות בשם לקוחה)", () => {
+    for (const def of TEMPLATE_DEFINITIONS.filter((d) => d.variableMap.includes("firstName"))) {
+      expect(render(def, sharedValues(null, "הסרת שיער בלייזר")), def.name).toMatch(/^שלום לקוחה יקרה,/);
     }
+  });
+
+  it("admin_daily_followups: לא משתמשת בשם לקוחה, ונפתחת ב'שלום,' (ללא fallback)", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "admin_daily_followups")!;
+    expect(def.variableMap).not.toContain("firstName");
+    expect(render(def, sharedValues(null, "הסרת שיער בלייזר"))).toMatch(/^שלום, תזכורת יומית/);
+  });
+
+  it("admin_daily_followups: ספירה 3 מוזרקת כ'הוא 3' ולא נשאר placeholder", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "admin_daily_followups")!;
+    const rendered = render(def, { openTaskCount: "3" });
+    expect(rendered).toContain("מספר משימות המעקב הפתוחות שממתינות לטיפולך הוא 3.");
+    expect(rendered).not.toMatch(/\{\{|\}\}/);
+  });
+
+  it("admin_daily_followups: הקישור לרשימת המשימות מופיע בגוף פעם אחת, ואין קישור המרפאה", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "admin_daily_followups")!;
+    const rendered = render(def, { openTaskCount: "12" });
+    expect(rendered.split("https://www.majida-beauty.online/tasks").length - 1).toBe(1);
+    expect(rendered).not.toContain(CLINIC_WHATSAPP_URL);
+    expect(rendered).not.toMatch(/\{\{|\}\}/);
   });
 
   it("follow-up: נוסח תזכורת מעקב (לא תודה) ונטען במלואו", () => {
@@ -157,13 +182,40 @@ describe("רינדור תבניות WhatsApp (ערכים מציאותיים)", (
       "appointment_reminder_24h",
       "appointment_reminder_3h",
       "post_treatment_followup",
+      "admin_daily_followups",
+      "consent_signing_link",
+      "appointment_confirmation",
     ]);
-    for (const def of utilityDefs) {
+    // admin_daily_followups מכילה את קישור הבעלים (ADMIN_TASKS_URL), ו-consent_signing_link מכילה
+    // קישור חתימה משתנה ({{2}}) ולא את קישור המרפאה — ראו בדיקות נפרדות
+    const clinicLinkDefs = utilityDefs.filter(
+      (d) => d.name !== "admin_daily_followups" && d.name !== "consent_signing_link",
+    );
+    for (const def of clinicLinkDefs) {
       const rendered = render(def, sharedValues("דנה", "טיפול פנים"));
       const occurrences = rendered.split(CLINIC_WHATSAPP_URL).length - 1;
       expect(occurrences, def.name).toBe(1);
       expect(def.body.trim(), def.name).not.toMatch(/\{\{\d+\}\}$/);
     }
+  });
+
+  it("consent_signing_link: מזריק את שם הלקוחה ואת קישור החתימה, בלי קישור המרפאה", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "consent_signing_link")!;
+    const signingUrl = "https://www.majida-beauty.online/sign/abc123";
+    const rendered = render(def, { ...sharedValues("דנה", "טיפול פנים"), signingUrl });
+    expect(rendered).toBe(
+      `שלום דנה, לפני הטיפול ב-MAJIDA Beauté Center נדרשת חתימה על טופס הסכמה. לחתימה לחצי על הקישור: ${signingUrl} . הקישור אישי ותקף לזמן מוגבל. תודה.`,
+    );
+    expect(rendered).not.toContain(CLINIC_WHATSAPP_URL);
+  });
+
+  it("appointment_confirmation: מזריקה שם, טיפול, תאריך, שעה וכתובת כמו התזכורת, וקישור המרפאה פעם אחת", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "appointment_confirmation")!;
+    const rendered = render(def, sharedValues("דנה", "טיפול פנים"));
+    expect(rendered).toBe(
+      `שלום דנה, התור שלך ב-MAJIDA Beauté Center נקבע: טיפול פנים ביום רביעי 25/11 בשעה 10:00. כתובת: רחוב הדוגמה 1, כרמיאל. לשינוי או לשאלות: ${CLINIC_WHATSAPP_URL} . נשמח לראותך.`,
+    );
+    expect(rendered.split(CLINIC_WHATSAPP_URL).length - 1).toBe(1);
   });
 
   it("promo: הוראת הסרה בנוסח 'הסרה' (תואם לכפתור promo_optout)", () => {

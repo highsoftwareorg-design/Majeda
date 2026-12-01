@@ -65,3 +65,35 @@ export function clientNameOrFallback(firstName: string | null | undefined): stri
   const normalized = normalizeSpaces(firstName ?? "");
   return normalized === "" ? CLIENT_NAME_FALLBACK : normalized;
 }
+
+/**
+ * ערך חלופי לשם הטיפול ({{2}} ב-24h/אישור תור) כשהתור ללא טיפול (`Appointment.treatmentId` הוא אופציונלי).
+ * ערך משתנה לא יכול להיות ריק (buildContentVariables זורקת), והגוף כבר כולל "טיפול"/"לטיפול" לפני המשתנה,
+ * לכן הערך הוא "כפי שסוכם" ולא "הטיפול" (שהיה נותן "טיפול הטיפול").
+ */
+export const TREATMENT_FALLBACK = "כפי שסוכם";
+
+/** המקור לערכי תבניות תור (24h, 3h, אישור תור): שם הלקוחה, שם הטיפול (אופציונלי) ושעת התור. */
+export interface AppointmentTemplateSource {
+  clientFirstName: string | null | undefined;
+  treatmentName: string | null | undefined;
+  startTime: Date;
+}
+
+/**
+ * ערכי התבניות לתור לפי המפתחות הסמנטיים (firstName, treatment, date, time, address).
+ * עזר משותף לתזכורות (reminders.ts) ולאישור תור (notifications.ts) — ללא שכפול.
+ * ההלפר ממפה רק את המפתחות שב-variableMap של התבנית, לכן מחזירים את כולם.
+ */
+export function buildAppointmentTemplateValues(
+  source: AppointmentTemplateSource,
+  clinicAddress: string
+): Record<string, string> {
+  return {
+    firstName: clientNameOrFallback(source.clientFirstName),
+    treatment: stripLeadingTreatmentWord(source.treatmentName ?? "") || TREATMENT_FALLBACK,
+    date: formatReminderDate(source.startTime),
+    time: formatReminderTime(source.startTime),
+    address: clinicAddress,
+  };
+}

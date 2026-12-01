@@ -7,8 +7,14 @@
  * Each function:
  *   1. Finds appointments in the relevant time window that haven't been reminded yet.
  *   2. Skips quiet hours / Shabbat.
- *   3. Creates a Message record and sends via the template helper.
- *   4. Stamps the reminderXXhSentAt field ONLY when the send succeeded (FAILED → not stamped, retried on a later run).
+ *   3. Claims the appointment atomically (16.6): updateMany({ where: { id, reminderXXhSentAt: null } }) BEFORE sending.
+ *      count=0 → another run already claimed it → skipped (no Message, no send).
+ *   4. Creates a Message record and sends via the template helper.
+ *   5. Keeps the claim only when the send succeeded. FAILED / exception → claim released (reminderXXhSentAt back to null)
+ *      so the next run inside the window retries (same retry behavior as 14.6). Sequential runs are protected by the claim.
+ *
+ * הערה (16.6): ללא מיגרציה/unique במסד. ה-claim הוא תנאי אטומי על שורת התור; שחרור מותנה לחותמת של אותה תפיסה בלבד.
+ * ריצות שמקבילות זו לזו מוגנות על ידי ה-claim; השחרור הוא best-effort (אם נפל בין claim לשחרור — התור יישאר תפוס עד שחרור ידני).
  *
  * כתובת המרפאה: `CLINIC_ADDRESS`. חסרה → Message FAILED (missing_clinic_address), בלי שליחה וללא ערך ריק.
  * פרטיות: Message.content שומר רק מזהה תור (ללא שם/טלפון).
@@ -22,12 +28,7 @@ import {
   MISSING_CLINIC_ADDRESS_CODE,
   MISSING_CLINIC_ADDRESS_MESSAGE,
 } from '@/lib/whatsapp/send-with-template';
-import {
-  clientNameOrFallback,
-  formatReminderDate,
-  formatReminderTime,
-  stripLeadingTreatmentWord,
-} from '@/lib/whatsapp/template-values';
+import { buildAppointmentTemplateValues } from '@/lib/whatsapp/template-values';
 
 /** הצורה של תור שנשלף עם לקוח/ה וטיפול (include: client, treatment). */
 interface ReminderAppointment {
@@ -35,20 +36,6 @@ interface ReminderAppointment {
   startTime: Date;
   client: { id: string; firstName: string; phone: string | null };
   treatment: { name: string } | null;
-}
-
-/**
- * ערכי התבנית לפי המפתחות הסמנטיים ב-template-definitions (firstName, treatment, date, time, address).
- * ההלפר ממפה רק את המפתחות שב-variableMap של התבנית, לכן מספקים את כולם.
- */
-function buildReminderValues(apt: ReminderAppointment, clinicAddress: string): Record<string, string> {
-  return {
-    firstName: clientNameOrFallback(apt.client.firstName),
-    treatment: stripLeadingTreatmentWord(apt.treatment?.name ?? ''),
-    date: formatReminderDate(apt.startTime),
-    time: formatReminderTime(apt.startTime),
-    address: clinicAddress,
-  };
 }
 
 /**
@@ -95,12 +82,93 @@ async function sendAppointmentReminder(
   const result = await sendTemplatedMessage({
     to: phone,
     templateName,
-    values: buildReminderValues(apt, clinicAddress),
+    values: buildAppointmentTemplateValues(
+      {
+        clientFirstName: apt.client.firstName,
+        treatmentName: apt.treatment?.name,
+        startTime: apt.startTime,
+      },
+      clinicAddress,
+    ),
     messageId: message.id,
     clientId: apt.client.id,
   });
 
   return result.ok;
+}
+
+/** סוג התזכורת — קובע איזו חותמת נתפסת/משתחררת. */
+type ReminderKind = '24h' | '3h';
+
+/**
+ * claim אטומי לפני שליחה (16.6): `updateMany` עם תנאי `reminderXXhSentAt: null`.
+ * ה-DB מבצע את העדכון המותנה כפעולה אחת; ריצה מקבילה שמגיעה אחרי מקבלת count=0.
+ * הערך שנכתב הוא `claimedAt` (= now של הריצה) — כך ששחרור פוגע רק בתפיסה של אותה ריצה.
+ */
+async function claimAppointmentReminder(
+  appointmentId: string,
+  kind: ReminderKind,
+  claimedAt: Date,
+): Promise<boolean> {
+  const result =
+    kind === '24h'
+      ? await prisma.appointment.updateMany({
+          where: { id: appointmentId, reminder24hSentAt: null },
+          data: { reminder24hSentAt: claimedAt },
+        })
+      : await prisma.appointment.updateMany({
+          where: { id: appointmentId, reminder3hSentAt: null },
+          data: { reminder3hSentAt: claimedAt },
+        });
+  return result.count > 0;
+}
+
+/** שחרור claim (שליחה נכשלה / חריגה) — מאפס את החותמת רק אם היא עדיין של התפיסה הזו. */
+async function releaseAppointmentReminder(
+  appointmentId: string,
+  kind: ReminderKind,
+  claimedAt: Date,
+): Promise<void> {
+  if (kind === '24h') {
+    await prisma.appointment.updateMany({
+      where: { id: appointmentId, reminder24hSentAt: claimedAt },
+      data: { reminder24hSentAt: null },
+    });
+  } else {
+    await prisma.appointment.updateMany({
+      where: { id: appointmentId, reminder3hSentAt: claimedAt },
+      data: { reminder3hSentAt: null },
+    });
+  }
+}
+
+/**
+ * claim → שליחה → שחרור אם לא נשלח.
+ * מחזיר true רק כשההודעה נשלחה. false = תור שנתפס בידי ריצה אחרת, או שליחה נכשלה (ייבדק שוב בריצה הבאה).
+ * חריגה: השחרור מתבצע ואז החריגה נזרקת (כמו קודם — ללא שינוי התנהגות בטיפול בשגיאות).
+ */
+async function claimAndSendReminder(
+  apt: ReminderAppointment,
+  phone: string,
+  kind: ReminderKind,
+  templateName: 'appointment_reminder_24h' | 'appointment_reminder_3h',
+  clinicAddress: string | null,
+  claimedAt: Date,
+): Promise<boolean> {
+  const claimed = await claimAppointmentReminder(apt.id, kind, claimedAt);
+  if (!claimed) return false;
+
+  let delivered = false;
+  try {
+    delivered = await sendAppointmentReminder(apt, phone, templateName, clinicAddress);
+  } catch (err) {
+    await releaseAppointmentReminder(apt.id, kind, claimedAt);
+    throw err;
+  }
+  if (!delivered) {
+    await releaseAppointmentReminder(apt.id, kind, claimedAt);
+  }
+  return delivered;
 }
 
 // ─── 24h reminder ────────────────────────────────────────────────────────────
@@ -140,21 +208,18 @@ export async function sendReminders24h(): Promise<{ sent: number; skipped: numbe
       continue;
     }
 
-    const delivered = await sendAppointmentReminder(
+    const delivered = await claimAndSendReminder(
       apt,
       apt.client.phone,
+      '24h',
       'appointment_reminder_24h',
       clinicAddress,
+      now,
     );
     if (!delivered) {
       skipped++;
       continue;
     }
-
-    await prisma.appointment.update({
-      where: { id: apt.id },
-      data: { reminder24hSentAt: now },
-    });
 
     sent++;
   }
@@ -199,21 +264,18 @@ export async function sendReminders3h(): Promise<{ sent: number; skipped: number
       continue;
     }
 
-    const delivered = await sendAppointmentReminder(
+    const delivered = await claimAndSendReminder(
       apt,
       apt.client.phone,
+      '3h',
       'appointment_reminder_3h',
       clinicAddress,
+      now,
     );
     if (!delivered) {
       skipped++;
       continue;
     }
-
-    await prisma.appointment.update({
-      where: { id: apt.id },
-      data: { reminder3hSentAt: now },
-    });
 
     sent++;
   }

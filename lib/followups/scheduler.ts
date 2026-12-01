@@ -1,6 +1,7 @@
 /**
  * lib/followups/scheduler.ts
  * Tasks 8.5 / 8.6 — עיבוד מעקבים (FR-FU-03, FR-FU-04).
+ * Task 16.7 — חסינות כפילות (ללא שינוי סכמה/מיגרציה).
  *
  * נקרא מה-handler המאוחד היחיד: app/api/cron/run/route.ts (Vercel Hobby = cron אחד בלבד).
  *
@@ -10,8 +11,26 @@
  *      - תבנית שיווקית (MARKETING) ללקוח/ה ללא הסכמה לדיוור → לא נשלחת.
  *      - שליחה דרך sendTemplatedMessage (14.6): ללא תבנית מאושרת ומחוץ לחלון → FAILED, והמעקב נשאר PENDING
  *        לניסיון במחזור הבא (לא מסומן SENT).
+ *      - 16.7 (בדיקה מוקדמת): קיימת הודעה "חיה" (לא FAILED) למעקב → לא שולחים שוב; מקשרים את messageId
+ *        להודעה הקיימת ומסמנים את חלק הלקוח/ה כהושלם.
+ *      - 16.7 (אימות לאחר היצירה): נוצרת Message PENDING ואז נטענת ההודעה החיה הראשונה לפי (createdAt, id).
+ *        רק הזוכה ממשיך לשליחה; מפסיד מסמן את ההודעה שלו FAILED (`duplicate_run`) ולא שולח.
  *   2. recipientType = admin | both → יצירת AdminTask (רק אם אין כבר משימה OPEN למעקב).
+ *      - 16.7: אחרי היצירה נטענת המשימה OPEN הראשונה לפי (createdAt, id); אם זו לא החדשה — המשימה
+ *        החדשה נמחקת (רק השורה של הריצה הנוכחית) ולא נספרת ב-adminTasksCreated.
  *   3. עדכון סטטוס: admin → SENT; both → SENT לאחר שהחלק של הלקוח הושלם.
+ *
+ * ── הגנה ללא מיגרציה (16.7) ───────────────────────────────────────────────────────────
+ * אין unique חלקי על Message(sourceType, sourceId) ואין unique על AdminTask(followUpId) במסד, ולכן:
+ *   - ריצות עוקבות (כולל ריצה חוזרת של cron-job.org): מוגנות לחלוטין על ידי הבדיקה המוקדמת
+ *     (הודעה חיה / משימה OPEN קיימת) ועל ידי messageId שנשמר במעקב.
+ *   - ריצות מקבילות: הכרעה דטרמיניסטית לפי (createdAt, id) אחרי היצירה — כל הריצות רואות את אותה קבוצת
+ *     שורות ולכן מסכימות על זוכה אחד. **שארית סיכון (מתועדת ב-Notes/Risks §16.7):** אם ריצה A בדקה את
+ *     הקבוצה לפני שריצה B יצרה שורה שחותמה זמן קודם לשורה של A (חלון של מילישניות), שתי הריצות יכולות
+ *     לשלוח. מיגרציה של unique חלקי היא הפתרון המלא (החלטת בעלים).
+ *   - שליחה שנכשלה (FAILED) אינה חוסמת ניסיון חוזר — כמו קודם (14.6).
+ *
+ * פרטיות: אין לוגים של טלפון, שמות או תוכן הודעות.
  */
 
 import { prisma } from '@/lib/db/prisma';
@@ -21,11 +40,40 @@ import { clientNameOrFallback, stripLeadingTreatmentWord } from '@/lib/whatsapp/
 
 /** תבנית ברירת המחדל לתזכורת מעקב אחרי טיפול (UTILITY). */
 const DEFAULT_FOLLOWUP_TEMPLATE = 'post_treatment_followup';
+/** קוד ומסר קבועים להודעה שהפסידה במירוץ מול ריצה מקבילה (נשמרים ב-Message; ללא PII). */
+export const DUPLICATE_RUN_CODE = 'duplicate_run';
+export const DUPLICATE_RUN_MESSAGE = 'ריצה מקבילה כבר יצרה הודעה למעקב זה';
 
 export interface ProcessFollowUpsResult {
   sentToClient: number;
   adminTasksCreated: number;
   skipped: number;
+}
+
+/**
+ * ההודעה החיה (לא FAILED) הראשונה שנוצרה עבור מעקב — לפי (createdAt, id).
+ * משמשת גם לבדיקה המוקדמת (קיימת הודעה?) וגם להכרעת המירוץ אחרי היצירה.
+ */
+async function findLiveFollowUpMessage(followUpId: string): Promise<{ id: string } | null> {
+  return prisma.message.findFirst({
+    where: {
+      sourceType: 'follow_up',
+      sourceId: followUpId,
+      direction: 'outbound',
+      status: { not: 'FAILED' },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+}
+
+/** המשימה הפתוחה הראשונה למעקב — לפי (createdAt, id). */
+async function findOpenAdminTask(followUpId: string): Promise<{ id: string } | null> {
+  return prisma.adminTask.findFirst({
+    where: { followUpId, status: 'OPEN' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  });
 }
 
 export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
@@ -85,61 +133,87 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
         skipped++;
         clientDone = rule.recipientType === 'both';
       } else {
-        const templateName = rule.clientTemplateId ?? DEFAULT_FOLLOWUP_TEMPLATE;
-        const template = await prisma.whatsAppTemplate.findUnique({
-          where: { name: templateName },
-          select: { category: true },
-        });
-        const isMarketing = template?.category === 'MARKETING';
-
-        if (isMarketing && client.marketingConsentChannel === 'none') {
-          // הודעה שיווקית ללא הסכמה לדיוור — לא נשלחת
+        // 16.7 — בדיקה מוקדמת: כבר קיימת הודעה חיה למעקב (ריצה קודמת או מקבילה) → לא שולחים שוב
+        const existing = await findLiveFollowUpMessage(followUp.id);
+        if (existing) {
+          await prisma.followUp.update({
+            where: { id: followUp.id },
+            data: { messageId: existing.id },
+          });
           skipped++;
-          clientDone = rule.recipientType === 'both';
-        } else if (isQuietHour(now) || isShabbat(now)) {
-          skipped++;
-          clientDone = false;
+          clientDone = true;
         } else {
-          try {
-            const message = await prisma.message.create({
-              data: {
-                clientId: client.id,
-                channel: 'whatsapp',
-                templateId: templateName,
-                content: { followUpId: followUp.id },
-                direction: 'outbound',
-                status: 'PENDING',
-                sourceType: 'follow_up',
-                sourceId: followUp.id,
-              },
-            });
+          const templateName = rule.clientTemplateId ?? DEFAULT_FOLLOWUP_TEMPLATE;
+          const template = await prisma.whatsAppTemplate.findUnique({
+            where: { name: templateName },
+            select: { category: true },
+          });
+          const isMarketing = template?.category === 'MARKETING';
 
-            const result = await sendTemplatedMessage({
-              to: client.phone,
-              templateName,
-              values: {
-                firstName: clientNameOrFallback(client.firstName),
-                treatment: stripLeadingTreatmentWord(rule.treatment?.name ?? ''),
-              },
-              messageId: message.id,
-              clientId: client.id,
-            });
-
-            if (result.ok) {
-              await prisma.followUp.update({
-                where: { id: followUp.id },
-                data: { messageId: message.id },
+          if (isMarketing && client.marketingConsentChannel === 'none') {
+            // הודעה שיווקית ללא הסכמה לדיוור — לא נשלחת
+            skipped++;
+            clientDone = rule.recipientType === 'both';
+          } else if (isQuietHour(now) || isShabbat(now)) {
+            skipped++;
+            clientDone = false;
+          } else {
+            try {
+              const message = await prisma.message.create({
+                data: {
+                  clientId: client.id,
+                  channel: 'whatsapp',
+                  templateId: templateName,
+                  content: { followUpId: followUp.id },
+                  direction: 'outbound',
+                  status: 'PENDING',
+                  sourceType: 'follow_up',
+                  sourceId: followUp.id,
+                },
               });
-              sentToClient++;
-            } else {
-              // לא נשלח (למשל אין תבנית מאושרת עדיין) — נשאר PENDING ונבדק שוב במחזור הבא
+
+              // 16.7 — אימות לאחר היצירה: רק ההודעה החיה הראשונה ממשיכה לשליחה
+              // (ללא שורה זוכה מהמסד — נחשבת ההודעה שלנו; בפועל ההודעה שלנו תמיד חיה כאן).
+              const winner = await findLiveFollowUpMessage(followUp.id);
+              const winnerId = winner?.id ?? message.id;
+
+              if (winnerId !== message.id) {
+                // מפסידים: הודעה שלנו מסומנת FAILED ולא נשלחת; הזוכה ישלים ויקשר את המעקב
+                await prisma.message.updateMany({
+                  where: { id: message.id, status: 'PENDING' },
+                  data: { status: 'FAILED', errorCode: DUPLICATE_RUN_CODE, errorMessage: DUPLICATE_RUN_MESSAGE },
+                });
+                skipped++;
+                clientDone = false;
+              } else {
+                const result = await sendTemplatedMessage({
+                  to: client.phone,
+                  templateName,
+                  values: {
+                    firstName: clientNameOrFallback(client.firstName),
+                    treatment: stripLeadingTreatmentWord(rule.treatment?.name ?? ''),
+                  },
+                  messageId: message.id,
+                  clientId: client.id,
+                });
+
+                if (result.ok) {
+                  await prisma.followUp.update({
+                    where: { id: followUp.id },
+                    data: { messageId: message.id },
+                  });
+                  sentToClient++;
+                } else {
+                  // לא נשלח (למשל אין תבנית מאושרת עדיין) — נשאר PENDING ונבדק שוב במחזור הבא
+                  skipped++;
+                  clientDone = false;
+                }
+              }
+            } catch (err) {
+              console.error('Follow-up send error:', err);
               skipped++;
               clientDone = false;
             }
-          } catch (err) {
-            console.error('Follow-up send error:', err);
-            skipped++;
-            clientDone = false;
           }
         }
       }
@@ -148,19 +222,29 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
     // ── חלק האדמין ──────────────────────────────────────────────────────────
     if (wantsAdmin) {
       // מניעת כפילות: לא יוצרים משימה חדשה אם כבר יש משימה פתוחה למעקב
-      const openTask = await prisma.adminTask.findFirst({
-        where: { followUpId: followUp.id, status: 'OPEN' },
-        select: { id: true },
-      });
+      const openTask = await findOpenAdminTask(followUp.id);
       if (!openTask) {
-        await prisma.adminTask.create({
+        const task = await prisma.adminTask.create({
           data: {
             followUpId: followUp.id,
             clientId: client.id,
             status: 'OPEN',
           },
         });
-        adminTasksCreated++;
+
+        // 16.7 — אימות לאחר היצירה: נשמרת רק המשימה OPEN הראשונה; כפילות מקבילה נמחקת
+        const winner = await findOpenAdminTask(followUp.id);
+        const winnerId = winner?.id ?? task.id;
+        if (winnerId === task.id) {
+          adminTasksCreated++;
+        } else {
+          try {
+            await prisma.adminTask.delete({ where: { id: task.id } });
+          } catch {
+            // נשארת כפילות (נדיר) — לא מפילים את המחזור; לא נספרת כמשימה חדשה
+            console.warn('[followups/scheduler] לא ניתן למחוק משימה כפולה שנוצרה במקביל');
+          }
+        }
       }
     }
 

@@ -6,14 +6,26 @@
  * בודק:
  *  1. submit בלי --confirm-submit: מדפיס "הגשה ל-Meta מחייבת אישור בעלים", לא קורא לשום פונקציה, exitCode=1
  *  2. submit עם הדגל: קורא ל-submitStoredTemplateForApproval עם ownerConfirmed=true
- *  3. create ללא שם: יוצר את ארבע התבניות, ואינו מגיש
- *  4. sync: קורא רק ל-syncApprovalStatus, לעולם לא מגיש
+ *  3. create ללא שם: יוצר את שבע התבניות (מ-TEMPLATE_DEFINITIONS), ואינו מגיש
+ *  4. sync: קורא רק ל-syncApprovalStatus לכל שבע התבניות, לעולם לא מגיש
  *  5. פקודה לא מוכרת: usage, ללא קריאות
+ *  6. submit בלי --confirm-submit לשתי התבניות החדשות (16.4): אין קריאה ל-approvalCreate/הגשה
  *
  * הרצה: `npx vitest run scripts/__tests__/whatsapp-templates.test.ts`
  */
 
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { TEMPLATE_DEFINITIONS } from "@/lib/whatsapp/template-definitions";
+
+const ALL_TEMPLATE_NAMES = [
+  "appointment_reminder_24h",
+  "appointment_reminder_3h",
+  "post_treatment_followup",
+  "promo_general",
+  "admin_daily_followups",
+  "consent_signing_link",
+  "appointment_confirmation",
+];
 
 const {
   mockCreateAndStore,
@@ -105,16 +117,30 @@ describe("scripts/whatsapp-templates: CLI", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it("create בלי שם: יוצר את ארבע התבניות ואינו מגיש", async () => {
+  it("submit בלי --confirm-submit לשתי התבניות החדשות (16.4): אין הגשה ואין קריאה", async () => {
+    for (const name of ["consent_signing_link", "appointment_confirmation"]) {
+      vi.clearAllMocks();
+      process.exitCode = undefined;
+      await runCli(["submit", name]);
+      const out = logSpy.mock.calls.flat().join(" ");
+      expect(out).toContain("הגשה ל-Meta מחייבת אישור בעלים");
+      expect(mockSubmitStored).not.toHaveBeenCalled();
+      expect(mockGetTemplateByName).not.toHaveBeenCalled();
+      expect(mockCreateAndStore).not.toHaveBeenCalled();
+      expect(mockSync).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    }
+  });
+
+  it("הרשימה המוגדרת ב-TEMPLATE_DEFINITIONS היא שבע התבניות הצפויות", () => {
+    expect(TEMPLATE_DEFINITIONS.map((d) => d.name)).toEqual(ALL_TEMPLATE_NAMES);
+  });
+
+  it("create בלי שם: יוצר את שבע התבניות ואינו מגיש", async () => {
     await runCli(["create"]);
-    expect(mockCreateAndStore).toHaveBeenCalledTimes(4);
+    expect(mockCreateAndStore).toHaveBeenCalledTimes(7);
     const names = mockCreateAndStore.mock.calls.map((c) => c[0].name);
-    expect(names).toEqual([
-      "appointment_reminder_24h",
-      "appointment_reminder_3h",
-      "post_treatment_followup",
-      "promo_general",
-    ]);
+    expect(names).toEqual(ALL_TEMPLATE_NAMES);
     expect(mockSubmitStored).not.toHaveBeenCalled();
   });
 
@@ -133,6 +159,19 @@ describe("scripts/whatsapp-templates: CLI", () => {
     expect(mockSync).toHaveBeenCalledTimes(2);
     expect(mockSync).toHaveBeenNthCalledWith(1, "HXa");
     expect(mockSync).toHaveBeenNthCalledWith(2, "HXb");
+    expect(mockSubmitStored).not.toHaveBeenCalled();
+    expect(mockCreateAndStore).not.toHaveBeenCalled();
+  });
+
+  it("sync בלי שם מכסה את שבע התבניות (16.4): syncApprovalStatus לכל contentSid, ללא הגשה", async () => {
+    mockListWithContentSid.mockResolvedValueOnce(
+      ALL_TEMPLATE_NAMES.map((name, i) => ({ name, contentSid: `HX${i}` }))
+    );
+    await runCli(["sync"]);
+    expect(mockSync).toHaveBeenCalledTimes(7);
+    expect(mockSync.mock.calls.map((c) => c[0])).toEqual(
+      ALL_TEMPLATE_NAMES.map((_, i) => `HX${i}`)
+    );
     expect(mockSubmitStored).not.toHaveBeenCalled();
     expect(mockCreateAndStore).not.toHaveBeenCalled();
   });

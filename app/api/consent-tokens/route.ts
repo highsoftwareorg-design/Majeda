@@ -7,14 +7,15 @@
  *   - אם קיים כבר SignedConsent לא חתום (signedAt=null) בתוקף לאותו
  *     clientId+templateId+appointmentId — מחזיר את ה-token הקיים (אידמפוטנטי).
  *   - אחרת — יוצר SignedConsent חדש עם signingToken (UUID), תוקף 72 שעות,
- *     ושולח הודעת WhatsApp דרך WhatsAppService עם קישור החתימה.
+ *     ושולח הודעת WhatsApp (תבנית consent_signing_link) דרך sendTemplatedMessage עם קישור החתימה.
  *
  * הערה (פרטיות — §11): אין להדפיס ללוג מזהי לקוחות או מידע רפואי.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
-import { whatsappService } from "@/lib/whatsapp/index";
+import { sendTemplatedMessage } from "@/lib/whatsapp/send-with-template";
+import { clientNameOrFallback } from "@/lib/whatsapp/template-values";
 import { auth } from "@/lib/auth/auth";
 
 export async function POST(req: NextRequest) {
@@ -133,12 +134,17 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // שליחה דרך WhatsAppService (Mock בסביבת פיתוח, Twilio בפרודקשן)
-      await whatsappService.sendTemplate({
+      // שליחה דרך העזר המאוחד (תבנית מאושרת / חלון 24 שעות / Mock לפי WHATSAPP_MODE).
+      // העזר אינו זורק: כשל שליחה מסומן ב-Message כ-FAILED וה-token נשמר בכל מקרה.
+      await sendTemplatedMessage({
         to: client.phone,
         templateName: "consent_signing_link",
-        variables: { name: clientName, url: signingUrl },
+        values: {
+          firstName: clientNameOrFallback(client.firstName),
+          signingUrl,
+        },
         messageId: message.id,
+        clientId,
       });
     }
 

@@ -1,9 +1,11 @@
 /**
  * lib/whatsapp/notifications.ts
  * Task 6.3 — שליחת הודעת אישור מיידית בעת קביעת תור (FR-WA-01).
- * Task 14.6 — השליחה דרך sendTemplatedMessage. appointment_confirmation עדיין ללא תבנית מאושרת:
- *   בתוך חלון 24 שעות נשלח טקסט חופשי (fallbackBody), מחוץ לחלון → FAILED (no_approved_template).
- *   TODO: להגדיר תבנית UTILITY לאישור תור (ולאשר ב-Meta) ואז להוסיף אותה ל-template-definitions.
+ * Task 14.6 — השליחה דרך sendTemplatedMessage.
+ * Task 16.3 — appointment_confirmation מחווטת לתבנית UTILITY (template-definitions.ts, §16.1) עם אותם ערכים
+ *   כמו תזכורת 24h (buildAppointmentTemplateValues ב-template-values.ts). ללא תבנית מאושרת: בתוך חלון 24 שעות
+ *   נשלח טקסט חופשי מגוף התבנית, מחוץ לחלון → FAILED (no_approved_template). אין עוד fallbackBody מקומי.
+ *   אישור הנוסח וההגשה ל-Meta — צעד בעלים (PLAN §16.9).
  *
  * שימוש:
  *   import { sendAppointmentConfirmation } from "@/lib/whatsapp/notifications";
@@ -18,10 +20,7 @@ import {
   MISSING_CLINIC_ADDRESS_CODE,
   MISSING_CLINIC_ADDRESS_MESSAGE,
 } from "@/lib/whatsapp/send-with-template";
-import {
-  clientNameOrFallback,
-  stripLeadingTreatmentWord,
-} from "@/lib/whatsapp/template-values";
+import { buildAppointmentTemplateValues } from "@/lib/whatsapp/template-values";
 import { format } from "date-fns";
 import { toZonedTime } from "date-fns-tz";
 
@@ -112,27 +111,20 @@ export async function sendAppointmentConfirmation(
     return;
   }
 
-  // 5. טקסט חופשי לתוך חלון 24 שעות (אין תבנית מאושרת לאישור תור — ראו TODO בראש הקובץ)
-  const firstName = clientNameOrFallback(appointment.client.firstName);
-  const treatmentPhrase = stripLeadingTreatmentWord(appointment.treatment?.name ?? "");
-  const fallbackBody =
-    `שלום ${firstName}, התור שלך ב-MAJIDA Beauté Center` +
-    (treatmentPhrase ? ` לטיפול ${treatmentPhrase}` : "") +
-    ` נקבע ליום ${dateStr} בשעה ${timeStr}. כתובת: ${clinicAddress}.`;
-
-  // 6. שליחה דרך העזר המאוחד (mock או Twilio לפי WHATSAPP_MODE)
+  // 5. שליחה דרך העזר המאוחד (תבנית מאושרת / חלון 24 שעות / mock — לפי sendTemplatedMessage).
+  //    הערכים באים מהעזר המשותף לתזכורות, כך שאין ערך ריק (שם חסר → "לקוחה יקרה", טיפול חסר → "כפי שסוכם").
   await sendTemplatedMessage({
     to: appointment.client.phone,
     templateName: TEMPLATE_NAME,
-    values: {
-      firstName,
-      treatment: treatmentPhrase,
-      date: dateStr,
-      time: timeStr,
-      address: clinicAddress,
-    },
+    values: buildAppointmentTemplateValues(
+      {
+        clientFirstName: appointment.client.firstName,
+        treatmentName: appointment.treatment?.name,
+        startTime,
+      },
+      clinicAddress
+    ),
     messageId: message.id,
     clientId: appointment.client.id,
-    fallbackBody,
   });
 }

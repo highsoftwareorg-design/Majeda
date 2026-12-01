@@ -282,12 +282,22 @@ describe("sendAppointmentConfirmation", () => {
         messageId: "msg-77",
       })
     );
-    // 14.6: הודעת אישור נשלחת כטקסט חופשי עם הכתובת (אין תבנית מאושרת)
+    // 16.3: אין תבנית מאושרת → טקסט חופשי מגוף התבנית (appointment_confirmation) עם ערכי העזר המשותף
     const arg = mockSendTemplate.mock.calls[0][0];
     expect(arg.contentSid).toBeUndefined();
+    expect(arg.fallbackBody).toBeUndefined();
     expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
-    expect(arg.freeTextBody).toContain("לטיפול פנים");
-    expect(arg.freeTextBody).toContain("15/01/2026");
+    expect(arg.freeTextBody).toContain("טיפול פנים");
+    expect(arg.freeTextBody).toContain("חמישי 15/01");
+    expect(arg.freeTextBody).toContain("12:30");
+    expect(arg.freeTextBody).toContain("שלום שרה,");
+    expect(arg.variables).toEqual({
+      firstName: "שרה",
+      treatment: "פנים",
+      date: "חמישי 15/01",
+      time: "12:30",
+      address: TEST_CLINIC_ADDRESS,
+    });
   });
 
   // ===== 14.6: כתובת חסרה — FAILED בלי שליחה =====
@@ -335,5 +345,85 @@ describe("sendAppointmentConfirmation", () => {
     expect(arg.contentSid).toBeUndefined();
     expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
     expect(mockMessageUpdateMany).not.toHaveBeenCalled();
+  });
+
+  // ===== 16.3: תבנית מאושרת — שליחה דרך Content API עם המשתנים לפי variableMap =====
+
+  it("10. appointment_confirmation מאושרת (contentSid) — נשלחת דרך Content API עם 5 משתנים מלאים", async () => {
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "appointment_confirmation",
+      approvalStatus: "APPROVED",
+      contentSid: "HX_TEST_CONFIRMATION",
+    });
+    mockFindUnique.mockResolvedValue(makeFakeAppointment());
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBe("HX_TEST_CONFIRMATION");
+    expect(arg.templateName).toBe("appointment_confirmation");
+    expect(Object.keys(arg.contentVariables).sort()).toEqual(["1", "2", "3", "4", "5"]);
+    expect(arg.contentVariables).toEqual({
+      "1": "שרה",
+      "2": "פנים",
+      "3": "חמישי 15/01",
+      "4": "12:30",
+      "5": TEST_CLINIC_ADDRESS,
+    });
+  });
+
+  // ===== 16.3: ערכים חסרים — אין ערך ריק בתבנית =====
+
+  it("11. תור ללא טיפול (treatment null) — ערך הטיפול הוא fallback קבוע ולא מחרוזת ריקה", async () => {
+    mockFindUnique.mockResolvedValue(
+      makeFakeAppointment({ treatmentId: null, treatment: null })
+    );
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.variables.treatment).toBe("כפי שסוכם");
+    expect(arg.freeTextBody).toContain("טיפול כפי שסוכם");
+    expect(arg.freeTextBody).not.toContain("טיפול  ");
+  });
+
+  it("12. שם לקוחה ריק — ערך השם הוא 'לקוחה יקרה' ולא מחרוזת ריקה", async () => {
+    mockFindUnique.mockResolvedValue(
+      makeFakeAppointment({
+        client: {
+          id: "client-1",
+          firstName: "   ",
+          lastName: "לוי",
+          phone: "+972501234567",
+          email: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+    );
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.variables.firstName).toBe("לקוחה יקרה");
+    expect(arg.freeTextBody).toContain("שלום לקוחה יקרה,");
+  });
+
+  it("13. כתובת חסרה ב-Message FAILED — גם בתבנית מאושרת לא נקראת שליחה", async () => {
+    delete process.env.CLINIC_ADDRESS;
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "appointment_confirmation",
+      approvalStatus: "APPROVED",
+      contentSid: "HX_TEST_CONFIRMATION",
+    });
+    mockFindUnique.mockResolvedValue(makeFakeAppointment());
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
   });
 });

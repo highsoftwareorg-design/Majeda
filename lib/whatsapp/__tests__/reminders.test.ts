@@ -32,6 +32,7 @@ const {
   mockMessageUpdateMany,
   mockTemplateFindUnique,
   mockAppointmentUpdate,
+  mockAppointmentUpdateMany,
   mockSendTemplate,
   mockIsQuietHour,
   mockIsShabbat,
@@ -42,6 +43,7 @@ const {
   mockMessageUpdateMany: vi.fn(),
   mockTemplateFindUnique: vi.fn(),
   mockAppointmentUpdate: vi.fn(),
+  mockAppointmentUpdateMany: vi.fn(),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_TEST_123" }),
   mockIsQuietHour: vi.fn().mockReturnValue(false),
   mockIsShabbat: vi.fn().mockReturnValue(false),
@@ -52,6 +54,7 @@ vi.mock("@/lib/db/prisma", () => ({
     appointment: {
       findMany: mockFindMany,
       update: mockAppointmentUpdate,
+      updateMany: mockAppointmentUpdateMany,
     },
     message: {
       create: mockMessageCreate,
@@ -169,6 +172,7 @@ describe("sendReminders24h", () => {
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
     mockAppointmentUpdate.mockResolvedValue({});
+    mockAppointmentUpdateMany.mockResolvedValue({ count: 1 });
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_TEST_123" });
     // 14.6: מצב אמיתי כדי לאכוף כללי אישור/חלון; תבנית 24h מאושרת כברירת מחדל
     process.env.WHATSAPP_MODE = "real";
@@ -217,16 +221,13 @@ describe("sendReminders24h", () => {
       })
     );
 
-    // appointment.update נקרא כדי לסמן reminder24hSentAt
-    expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
-    expect(mockAppointmentUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "appt-1" },
-        data: expect.objectContaining({
-          reminder24hSentAt: expect.any(Date),
-        }),
-      })
-    );
+    // 16.6: claim אטומי (updateMany) מסמן reminder24hSentAt לפני השליחה; אין שחרור בהצלחה
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledWith({
+      where: { id: "appt-1", reminder24hSentAt: null },
+      data: { reminder24hSentAt: expect.any(Date) },
+    });
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
 
     // ספירות
     expect(result.sent).toBe(1);
@@ -365,7 +366,12 @@ describe("sendReminders24h", () => {
         data: expect.objectContaining({ status: "FAILED", errorCode: "no_approved_template" }),
       })
     );
-    // הסימון נקבע רק בהצלחה — FAILED לא מסמן
+    // 16.6: claim ואז שחרור (FAILED לא נשאר מסומן)
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledTimes(2);
+    expect(mockAppointmentUpdateMany.mock.calls[1][0]).toEqual({
+      where: { id: "appt-1", reminder24hSentAt: expect.any(Date) },
+      data: { reminder24hSentAt: null },
+    });
     expect(mockAppointmentUpdate).not.toHaveBeenCalled();
     expect(result.sent).toBe(0);
     expect(result.skipped).toBe(1);
@@ -391,7 +397,7 @@ describe("sendReminders24h", () => {
     expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
     expect(arg.freeTextBody).toContain("לטיפול פנים");
     expect(arg.freeTextBody).not.toMatch(/\{\{|undefined|null/);
-    expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
     expect(result.sent).toBe(1);
   });
 
@@ -410,6 +416,12 @@ describe("sendReminders24h", () => {
         }),
       })
     );
+    // 16.6: claim ואז שחרור — לא נשאר מסומן
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledTimes(2);
+    expect(mockAppointmentUpdateMany.mock.calls[1][0]).toEqual({
+      where: { id: "appt-1", reminder24hSentAt: expect.any(Date) },
+      data: { reminder24hSentAt: null },
+    });
     expect(mockAppointmentUpdate).not.toHaveBeenCalled();
     expect(result.sent).toBe(0);
     expect(result.skipped).toBe(1);
@@ -423,7 +435,12 @@ describe("sendReminders24h", () => {
 
     expect(result.sent).toBe(0);
     expect(result.skipped).toBe(1);
-    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+    // 16.6: claim ואז שחרור לאחר כשל שליחה
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledTimes(2);
+    expect(mockAppointmentUpdateMany.mock.calls[1][0]).toEqual({
+      where: { id: "appt-1", reminder24hSentAt: expect.any(Date) },
+      data: { reminder24hSentAt: null },
+    });
   });
 
   it("חלון שאילתה — findMany נקרא עם תנאי reminder24hSentAt: null ו-status in [SCHEDULED, CONFIRMED]", async () => {
@@ -466,6 +483,7 @@ describe("sendReminders3h", () => {
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue({ ...FAKE_MESSAGE, templateId: "appointment_reminder_3h" });
     mockAppointmentUpdate.mockResolvedValue({});
+    mockAppointmentUpdateMany.mockResolvedValue({ count: 1 });
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_3H_123" });
     // 14.6: מצב אמיתי + תבנית 3h מאושרת כברירת מחדל
     process.env.WHATSAPP_MODE = "real";
@@ -512,6 +530,11 @@ describe("sendReminders3h", () => {
 
     expect(mockSendTemplate).not.toHaveBeenCalled();
     expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+    // 16.6: claim ואז שחרור — לא נשאר מסומן
+    expect(mockAppointmentUpdateMany.mock.calls[1][0]).toEqual({
+      where: { id: "appt-1", reminder3hSentAt: expect.any(Date) },
+      data: { reminder3hSentAt: null },
+    });
     expect(result.sent).toBe(0);
     expect(result.skipped).toBe(1);
   });
@@ -559,16 +582,13 @@ describe("sendReminders3h", () => {
       })
     );
 
-    // appointment.update נקרא כדי לסמן reminder3hSentAt
-    expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
-    expect(mockAppointmentUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "appt-1" },
-        data: expect.objectContaining({
-          reminder3hSentAt: expect.any(Date),
-        }),
-      })
-    );
+    // 16.6: claim אטומי (updateMany) מסמן reminder3hSentAt לפני השליחה; אין שחרור בהצלחה
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledWith({
+      where: { id: "appt-1", reminder3hSentAt: null },
+      data: { reminder3hSentAt: expect.any(Date) },
+    });
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
 
     expect(result.sent).toBe(1);
     expect(result.skipped).toBe(0);
@@ -693,5 +713,131 @@ describe("GET /api/cron/run", () => {
     expect(body).toHaveProperty("results");
     expect(body.results).toHaveProperty("reminders24h");
     expect(body.results).toHaveProperty("reminders3h");
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════
+// 16.6 — חסינות כפילות: claim אטומי לפני שליחה + שחרור על כשל (מוקים בלבד)
+// ════════════════════════════════════════════════════════════════════════════════
+
+describe("16.6 — claim אטומי בתזכורת 24h (ללא כפילות)", () => {
+  /** ערך השדה reminder24hSentAt בשורת התור — מדמה את ה-DB. */
+  let stamp: Date | null;
+
+  /**
+   * מדמה את ה-DB: updateMany עם תנאי מבצע את הבדיקה והכתיבה כפעולה אחת.
+   * ריצה שקראה את התור לפני שנתפס (findMany) תקבל count=0 כאן.
+   */
+  function installAtomicStore() {
+    mockAppointmentUpdateMany.mockImplementation(
+      async ({ where, data }: { where: { id: string; reminder24hSentAt: Date | null }; data: { reminder24hSentAt: Date | null } }) => {
+        if (where.id !== "appt-1") return { count: 0 };
+        const expected = where.reminder24hSentAt;
+        const matches =
+          expected === null
+            ? stamp === null
+            : stamp !== null && stamp.getTime() === expected.getTime();
+        if (!matches) return { count: 0 };
+        stamp = data.reminder24hSentAt;
+        return { count: 1 };
+      },
+    );
+    // findMany מדמה את השאילתה: התור מופיע רק כל עוד החותמת ריקה
+    mockFindMany.mockImplementation(async () => (stamp === null ? [makeAppointment()] : []));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+    mockIsQuietHour.mockReturnValue(false);
+    mockIsShabbat.mockReturnValue(false);
+    mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
+    mockAppointmentUpdate.mockResolvedValue({});
+    mockSendTemplate.mockResolvedValue({ externalId: "MOCK_TEST_123" });
+    process.env.WHATSAPP_MODE = "real";
+    process.env.CLINIC_ADDRESS = TEST_CLINIC_ADDRESS;
+    mockTemplateFindUnique.mockResolvedValue(
+      approvedTemplate("appointment_reminder_24h", "HX_TEST_24H")
+    );
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+    stamp = null;
+    installAtomicStore();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete process.env.WHATSAPP_MODE;
+    delete process.env.CLINIC_ADDRESS;
+  });
+
+  it("ריצות עוקבות (sequential) — ריצה שנייה אחרי הצלחה לא שולחת", async () => {
+    const first = await sendReminders24h();
+    const second = await sendReminders24h();
+
+    expect(first.sent).toBe(1);
+    expect(second.sent).toBe(0);
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(stamp).toBeInstanceOf(Date);
+  });
+
+  it("ריצות מקבילות (Promise.all) על אותו תור — שליחה אחת בלבד", async () => {
+    // שתי הריצות קוראות את התור לפני שאחת מהן תפסה אותו (מירוץ קלאסי)
+    const [a, b] = await Promise.all([sendReminders24h(), sendReminders24h()]);
+
+    expect(a.sent + b.sent).toBe(1);
+    expect(a.skipped + b.skipped).toBe(1);
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+  });
+
+  it("claim שנכשל (count=0) — לא נוצרת Message ולא נקראת השליחה, ואין שחרור", async () => {
+    mockFindMany.mockResolvedValue([makeAppointment()]);
+    mockAppointmentUpdateMany.mockReset();
+    mockAppointmentUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await sendReminders24h();
+
+    expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(result).toEqual({ sent: 0, skipped: 1 });
+  });
+
+  it("כשל שליחה (ok:false/שגיאה) — שחרור החותמת, והריצה הבאה בחלון שולחת שוב", async () => {
+    mockSendTemplate.mockRejectedValueOnce(new Error("boom"));
+
+    const first = await sendReminders24h();
+    expect(first).toEqual({ sent: 0, skipped: 1 });
+    expect(stamp).toBeNull();
+
+    const second = await sendReminders24h();
+    expect(second.sent).toBe(1);
+    expect(mockSendTemplate).toHaveBeenCalledTimes(2);
+    expect(stamp).toBeInstanceOf(Date);
+  });
+
+  it("חריגה לפני השליחה — שחרור החותמת ואז הזרקת השגיאה (לא נשארת תפוסה)", async () => {
+    mockMessageCreate.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(sendReminders24h()).rejects.toThrow("db down");
+    expect(stamp).toBeNull();
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("ריצות עוקבות כל 5 דקות (3 קריאות, fake timers) — הודעה אחת, החותמת נשארת", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-25T08:00:00Z"));
+
+    const runs = [];
+    for (let i = 0; i < 3; i++) {
+      runs.push(await sendReminders24h());
+      vi.setSystemTime(new Date(Date.now() + 5 * 60 * 1000));
+    }
+
+    expect(runs.map((r) => r.sent)).toEqual([1, 0, 0]);
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    expect(stamp?.toISOString()).toBe("2026-11-25T08:00:00.000Z");
   });
 });

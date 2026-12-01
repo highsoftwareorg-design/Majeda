@@ -210,16 +210,20 @@ describe("sendTemplatedMessage (14.6)", () => {
     mockTemplateFindUnique.mockResolvedValue(null);
     mockMessageFindFirst.mockResolvedValue({ id: "inbound-1" });
 
+    // שם ללא הגדרה ב-TEMPLATE_DEFINITIONS (appointment_confirmation כבר מוגדר — 16.1)
     const result = await sendTemplatedMessage(
       baseParams({
-        templateName: "appointment_confirmation",
-        fallbackBody: "טקסט אישור לבדיקה",
+        templateName: "undefined_fallback_template",
+        fallbackBody: "טקסט חלופי לבדיקה",
       })
     );
 
     expect(result.ok).toBe(true);
     expect(mockSendTemplate).toHaveBeenCalledWith(
-      expect.objectContaining({ freeTextBody: "טקסט אישור לבדיקה", templateName: "appointment_confirmation" })
+      expect.objectContaining({
+        freeTextBody: "טקסט חלופי לבדיקה",
+        templateName: "undefined_fallback_template",
+      })
     );
   });
 
@@ -334,5 +338,125 @@ describe("sendTemplatedMessage (14.6)", () => {
     expect(getClinicAddress()).toBe(ADDRESS);
 
     delete process.env.CLINIC_ADDRESS;
+  });
+});
+
+// 15.3 ───────────────────────────────────────────────────────────
+describe("sendTemplatedMessage — ללא clientId (15.3, נמען ללא לקוח/ה)", () => {
+  function noClientParams(overrides: Partial<SendTemplatedParams> = {}): SendTemplatedParams {
+    const { clientId: _omit, ...rest } = baseParams(overrides);
+    return rest as SendTemplatedParams;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env.WHATSAPP_MODE;
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+    mockSendTemplate.mockResolvedValue({ externalId: "SM_ADMIN_1" });
+  });
+
+  afterEach(() => {
+    delete process.env.WHATSAPP_MODE;
+  });
+
+  it("15.3a. ללא clientId + תבנית APPROVED — שליחה עם contentSid ו-contentVariables", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "admin_daily_followups",
+      approvalStatus: "APPROVED",
+      contentSid: "HX_ADMIN_DAILY",
+    });
+
+    const result = await sendTemplatedMessage(
+      noClientParams({
+        templateName: "admin_daily_followups",
+        values: { openTaskCount: "3" },
+      })
+    );
+
+    expect(result).toEqual({ ok: true, path: "content", externalId: "SM_ADMIN_1" });
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBe("HX_ADMIN_DAILY");
+    expect(arg.contentVariables).toEqual({ "1": "3" });
+    expect(mockMessageUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("15.3b. ללא clientId + לא מאושרת + real — Twilio לא נקרא, חלון לא נבדק, FAILED (no_approved_template)", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "admin_daily_followups",
+      approvalStatus: "PENDING",
+      contentSid: null,
+    });
+
+    const result = await sendTemplatedMessage(
+      noClientParams({
+        templateName: "admin_daily_followups",
+        values: { openTaskCount: "3" },
+      })
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: "no_approved_template",
+      errorMessage: "אין תבנית מאושרת והלקוח/ה מחוץ לחלון 24 שעות",
+    });
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    // אין clientId → isInCustomerServiceWindow לא נקרא (שאילתת message.findFirst לא מבוצעת)
+    expect(mockMessageFindFirst).not.toHaveBeenCalled();
+    expect(mockMessageUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "msg-1" }),
+        data: expect.objectContaining({ status: "FAILED", errorCode: "no_approved_template" }),
+      })
+    );
+  });
+
+  it("15.3c. ללא clientId + לא מוגדרת + fallbackBody + real — FAILED (אין תבנית מאושרת/חלון)", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockTemplateFindUnique.mockResolvedValue(null);
+
+    const result = await sendTemplatedMessage(
+      noClientParams({ templateName: "unknown_template", fallbackBody: "טקסט" })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("15.3d. ללא clientId + לא מאושרת + mock — השירות נקרא (ok:true), ללא בדיקת חלון", async () => {
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "admin_daily_followups",
+      approvalStatus: "NOT_SUBMITTED",
+      contentSid: null,
+    });
+
+    const result = await sendTemplatedMessage(
+      noClientParams({
+        templateName: "admin_daily_followups",
+        values: { openTaskCount: "3" },
+      })
+    );
+
+    expect(result).toEqual({ ok: true, path: "free_text", externalId: "SM_ADMIN_1" });
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    expect(mockMessageFindFirst).not.toHaveBeenCalled();
+    expect(mockMessageUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("15.3e. clientId: null (כמו ללא clientId) + real + לא מאושרת — FAILED בלי Twilio", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockTemplateFindUnique.mockResolvedValue(null);
+
+    const result = await sendTemplatedMessage(
+      noClientParams({ templateName: "unknown_template", fallbackBody: "טקסט", clientId: null })
+    );
+
+    expect(result).toMatchObject({ ok: false, errorCode: "no_approved_template" });
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageFindFirst).not.toHaveBeenCalled();
   });
 });

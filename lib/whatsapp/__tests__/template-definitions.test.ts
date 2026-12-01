@@ -3,11 +3,14 @@
  * Task 14.3 — בדיקות ל-template-definitions.ts (מקור אמת יחיד לנוסחים).
  *
  * בודק:
- *  1. ארבע התבניות מוגדרות, שמות ייחודיים, שפה he
+ *  1. שבע התבניות מוגדרות (חמש + consent_signing_link + appointment_confirmation, §16.1),
+ *     שמות ייחודיים, שפה he
  *  2. כל גוף מופיע במילולו ב-docs/whatsapp-templates.md (התאמה מלאה לנוסח)
  *  3. כל הגדרה עוברת validateTemplateDefinition ללא בעיות
- *  4. כפתורים רק בתבנית 24h ובתבנית השיווק; ל-3h אין כפתורים
+ *  4. כפתורים רק בתבנית 24h ובתבנית השיווק; ל-3h, ל-follow-up ול-admin אין כפתורים
  *  5. validateTemplateDefinition תופס מספור לא רציף / חוסר דוגמה
+ *  6. admin_daily_followups (§15): UTILITY, ללא כפתורים, משתנה לא בתחילה/סוף ולא צמוד
+ *     (כללי Meta), גוף ≤1024, קישור הבעלים הקבוע בגוף
  *
  * אין רשת ואין DB.
  */
@@ -16,6 +19,7 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import {
+  ADMIN_TASKS_URL,
   CLINIC_WHATSAPP_URL,
   TEMPLATE_DEFINITIONS,
   getTemplateDefinition,
@@ -28,13 +32,16 @@ import {
 const DOC_PATH = path.resolve(__dirname, "..", "..", "..", "docs", "whatsapp-templates.md");
 const DOC = fs.readFileSync(DOC_PATH, "utf8");
 
-describe("template-definitions: ארבעה נוסחים מאושרים", () => {
-  it("מוגדרות בדיוק ארבע תבניות בשמות הצפויים", () => {
+describe("template-definitions: שבעה נוסחים מאושרים", () => {
+  it("מוגדרות בדיוק שבע תבניות בשמות הצפויים", () => {
     expect(TEMPLATE_DEFINITIONS.map((d) => d.name)).toEqual([
       "appointment_reminder_24h",
       "appointment_reminder_3h",
       "post_treatment_followup",
       "promo_general",
+      "admin_daily_followups",
+      "consent_signing_link",
+      "appointment_confirmation",
     ]);
   });
 
@@ -49,6 +56,9 @@ describe("template-definitions: ארבעה נוסחים מאושרים", () => {
     expect(getTemplateDefinition("appointment_reminder_24h")?.category).toBe("UTILITY");
     expect(getTemplateDefinition("appointment_reminder_3h")?.category).toBe("UTILITY");
     expect(getTemplateDefinition("post_treatment_followup")?.category).toBe("UTILITY");
+    expect(getTemplateDefinition("admin_daily_followups")?.category).toBe("UTILITY");
+    expect(getTemplateDefinition("consent_signing_link")?.category).toBe("UTILITY");
+    expect(getTemplateDefinition("appointment_confirmation")?.category).toBe("UTILITY");
   });
 
   it.each(TEMPLATE_DEFINITIONS.map((d) => ({ name: d.name, body: d.body })))(
@@ -88,6 +98,93 @@ describe("template-definitions: כפתורים", () => {
     const def = getTemplateDefinition("promo_general")!;
     expect(def.twilioType).toBe("twilio/quick-reply");
     expect(def.buttons).toEqual([{ title: "הסרה", id: "promo_optout" }]);
+  });
+});
+
+describe("template-definitions: admin_daily_followups (§15, FR-FU-07)", () => {
+  const def = () => getTemplateDefinition("admin_daily_followups")!;
+
+  it("UTILITY, twilio/text, ללא כפתורים", () => {
+    expect(def().category).toBe("UTILITY");
+    expect(def().twilioType).toBe("twilio/text");
+    expect(def().buttons).toEqual([]);
+  });
+
+  it("משתנה יחיד openTaskCount = {{1}}, עם ערך דוגמה פיקטיבי", () => {
+    expect(def().variableMap).toEqual(["openTaskCount"]);
+    expect(extractPlaceholderIndexes(def().body)).toEqual([1]);
+    expect(def().examples).toEqual({ "1": "3" });
+  });
+
+  it("המשתנה לא בתחילת הגוף ולא בסופו (כלל Meta 1)", () => {
+    const body = def().body.trim();
+    expect(body).not.toMatch(/^\{\{\d+\}\}/);
+    expect(body).not.toMatch(/\{\{\d+\}\}$/);
+  });
+
+  it("אין משתנים צמודים (כלל Meta 2)", () => {
+    expect(def().body).not.toMatch(/\{\{\d+\}\}\s*\{\{\d+\}\}/);
+  });
+
+  it("גוף עד 1024 תווים, ומכיל את הקישור הקבוע לרשימת המשימות פעם אחת", () => {
+    expect(def().body.length).toBeLessThanOrEqual(1024);
+    expect(def().body.split(ADMIN_TASKS_URL).length - 1).toBe(1);
+    expect(def().body).not.toContain(CLINIC_WHATSAPP_URL);
+  });
+
+  it("אין מידע אישי בגוף (ללא {{שם}} לקוחה ללא משתנה נוסף)", () => {
+    expect(def().variableMap).not.toContain("firstName");
+    expect(def().variableMap).not.toContain("clientName");
+  });
+});
+
+describe("template-definitions: consent_signing_link ו-appointment_confirmation (§16.1)", () => {
+  it("שתיהן UTILITY, twilio/text, ללא כפתורים", () => {
+    for (const name of ["consent_signing_link", "appointment_confirmation"]) {
+      const def = getTemplateDefinition(name)!;
+      expect(def.category, name).toBe("UTILITY");
+      expect(def.twilioType, name).toBe("twilio/text");
+      expect(def.buttons, name).toEqual([]);
+    }
+  });
+
+  it("consent_signing_link: משתנים firstName ו-signingUrl, קישור חתימה כדוגמה, ו-{{2}} מופיע עם רווח ונקודה", () => {
+    const def = getTemplateDefinition("consent_signing_link")!;
+    expect(def.variableMap).toEqual(["firstName", "signingUrl"]);
+    expect(def.examples).toEqual({
+      "1": "דנה",
+      "2": "https://www.majida-beauty.online/sign/abc123",
+    });
+    expect(def.body).toContain("הקישור: {{2}} . הקישור אישי");
+    expect(def.body.endsWith("תודה.")).toBe(true);
+    expect(def.body).not.toContain(CLINIC_WHATSAPP_URL);
+  });
+
+  it("appointment_confirmation: variableMap זהה ל-appointment_reminder_24h וכל הדוגמאות מלאות", () => {
+    const def = getTemplateDefinition("appointment_confirmation")!;
+    const reminder = getTemplateDefinition("appointment_reminder_24h")!;
+    expect(def.variableMap).toEqual(reminder.variableMap);
+    expect(def.variableMap).toEqual(["firstName", "treatment", "date", "time", "address"]);
+    expect(Object.keys(def.examples).sort()).toEqual(["1", "2", "3", "4", "5"]);
+    for (const value of Object.values(def.examples)) {
+      expect(value.trim()).not.toBe("");
+    }
+  });
+
+  it("appointment_confirmation: קישור המרפאה קבוע בגוף פעם אחת בדיוק", () => {
+    const def = getTemplateDefinition("appointment_confirmation")!;
+    expect(def.body.split(CLINIC_WHATSAPP_URL).length - 1).toBe(1);
+  });
+
+  it("שתיהן: משתנה לא בתחילת הגוף ולא בסופו, ואין משתנים צמודים, גוף עד 1024 תווים", () => {
+    for (const name of ["consent_signing_link", "appointment_confirmation"]) {
+      const def = getTemplateDefinition(name)!;
+      const body = def.body.trim();
+      expect(body, name).not.toMatch(/^\{\{\d+\}\}/);
+      expect(body, name).not.toMatch(/\{\{\d+\}\}$/);
+      expect(def.body, name).not.toMatch(/\{\{\d+\}\}\s*\{\{\d+\}\}/);
+      expect(def.body.length, name).toBeLessThanOrEqual(1024);
+    }
   });
 });
 

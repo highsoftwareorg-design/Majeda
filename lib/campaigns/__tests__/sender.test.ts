@@ -115,6 +115,7 @@ const CAMPAIGN = {
   segmentId: "seg-1",
   offerText: "10% הנחה על טיפולי פנים",
   offerLink: null,
+  updatedAt: new Date(0), // נעילה לא טרייה (16.7c)
   template: { name: "promo_general" },
 };
 

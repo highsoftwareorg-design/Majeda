@@ -44,6 +44,12 @@ export const BATCH_SIZE = 10;
 export const BATCH_DELAY_MS = 1000;
 /** תקציב זמן מקסימלי להרצה אחת (מילישניות) */
 export const MAX_RUN_MS = 50_000;
+/**
+ * נעילת קמפיין ב-SENDING (16.7c). ללא שינוי סכמה: הנעילה נשמרת ב-`Campaign.updatedAt`
+ * (שדה @updatedAt קיים) כ-compare-and-swap. ריצה שרואה עדכון טרי (פחות מ-LEASE_TTL_MS)
+ * לא מעבדת את הקמפיין. TTL = כפול מתקציב ההרצה (MAX_RUN_MS) — ריצה שנפלה לא חוסמת לנצח.
+ */
+export const LEASE_TTL_MS = 120_000;
 
 export interface ProcessCampaignsResult {
   /** קמפיינים שנתפסו מ-SCHEDULED ל-SENDING במחזור הזה */
@@ -87,12 +93,15 @@ export async function processCampaigns(): Promise<ProcessCampaignsResult> {
     where: { status: "SCHEDULED", scheduledAt: { lte: now } },
     select: { id: true },
   });
+  // קמפיינים שנתפסו בהרצה הזו: הנעילה שלהם אצלנו (ה-updatedAt הטרי שנכתב בתפיסה לא חוסם אותם)
+  const claimedHere = new Set<string>();
   for (const { id } of due) {
     const claim = await prisma.campaign.updateMany({
       where: { id, status: "SCHEDULED" },
       data: { status: "SENDING", sentAt: now },
     });
     result.claimed += claim.count;
+    if (claim.count === 1) claimedHere.add(id);
   }
 
   // 2. עיבוד כל הקמפיינים בשליחה
@@ -104,12 +113,15 @@ export async function processCampaigns(): Promise<ProcessCampaignsResult> {
       segmentId: true,
       offerText: true,
       offerLink: true,
+      updatedAt: true,
       template: { select: { name: true } },
     },
   });
 
   for (const campaign of sending) {
     if (Date.now() >= deadline) break;
+    // נעילה: רק ריצה אחת מעבדת קמפיין בכל רגע (מונע שליחה כפולה לנמענים בריצות מקבילות)
+    if (!claimedHere.has(campaign.id) && !(await acquireCampaignLease(campaign))) continue;
     const outcome = await sendCampaign(campaign, deadline);
     result.sent += outcome.sent;
     result.failed += outcome.failed;
@@ -123,7 +135,27 @@ export async function processCampaigns(): Promise<ProcessCampaignsResult> {
 interface SendableCampaign extends CampaignOffer {
   id: string;
   segmentId: string | null;
+  updatedAt: Date;
   template: { name: string } | null;
+}
+
+/**
+ * מנסה לתפוס נעילה על קמפיין ב-SENDING (16.7c). מחזיר true רק לריצה שזכתה בנעילה.
+ * 1. אם `updatedAt` טרי (פחות מ-LEASE_TTL_MS) — ריצה אחרת מעבדת כעת → מדלגים.
+ * 2. אחרת: updateMany מותנה ב-(id, status=SENDING, updatedAt=הערך שנקרא) שמעדכן את updatedAt לעכשיו.
+ *    count=1 → הנעילה שלנו. ריצה מקבילה שקראה את אותו ערך תקבל count=0 (התנגשות CAS).
+ * ללא שינוי סכמה ואין מיגרציה.
+ */
+async function acquireCampaignLease(campaign: SendableCampaign): Promise<boolean> {
+  const observed = campaign.updatedAt;
+  const nowMs = Date.now();
+  if (nowMs - observed.getTime() < LEASE_TTL_MS) return false;
+
+  const lease = await prisma.campaign.updateMany({
+    where: { id: campaign.id, status: "SENDING", updatedAt: observed },
+    data: { updatedAt: new Date(nowMs) },
+  });
+  return lease.count === 1;
 }
 
 interface CampaignRunOutcome {

@@ -21,8 +21,11 @@ export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
   // Verify cron secret — protects the endpoint from unauthorized calls.
+  // Fail closed (16.7b): if CRON_SECRET is unset/empty, reject everything.
+  // Without this check, a missing env var would make "Bearer undefined" valid.
+  const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get('authorization');
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -42,20 +45,31 @@ export async function GET(req: NextRequest) {
     results.reminders3h = { error: String(e) };
   }
 
-  // ── 3. Follow-ups + daily admin email (tasks 8.5 / 8.6 / 8.7) ───────────────
+  // ── 3. Follow-ups (tasks 8.5 / 8.6 / 8.7) ───────────────────────────────────
   try {
     const { processFollowUps } = await import('@/lib/followups/scheduler');
-    const { sendDailyAdminEmail } = await import('@/lib/followups/email');
-
-    const followUpResult = await processFollowUps();
-    results.followUps = followUpResult;
-
-    // מייל סיכום לאדמין רק אם נוצרו משימות חדשות במחזור הזה
-    if (followUpResult.adminTasksCreated > 0) {
-      await sendDailyAdminEmail(followUpResult.adminTasksCreated);
-    }
+    results.followUps = await processFollowUps();
   } catch (e) {
     results.followUps = { error: String(e) };
+  }
+
+  // ── 3b. Daily admin reminder on WhatsApp (task 15.5, SRS FR-FU-07) ──────────
+  // Replaces the former daily admin email. Runs in its OWN try/catch so a send
+  // failure never marks results.followUps as failed and never stops campaigns.
+  // Condition is the number of OPEN admin tasks (> 0), not only the tasks created
+  // in this cycle — the owner gets the reminder every day while tasks are open.
+  try {
+    const { countOpenAdminTasks } = await import('@/lib/db/admin-tasks');
+    const { sendDailyAdminWhatsApp } = await import('@/lib/followups/admin-whatsapp');
+
+    const openTaskCount = await countOpenAdminTasks();
+    results.adminDailyWhatsApp = openTaskCount > 0
+      ? await sendDailyAdminWhatsApp(openTaskCount)
+      : { sent: false, reason: 'no_tasks' };
+  } catch {
+    // No raw error text: it may contain PII (e.g. a phone number).
+    console.warn('[cron/run] תזכורת יומית לבעלים נכשלה (ללא PII)');
+    results.adminDailyWhatsApp = { error: 'send_failed' };
   }
 
   // ── 4. Campaigns: scheduled + throttled sending (task 9.5, FR-MK-04/05) ─────

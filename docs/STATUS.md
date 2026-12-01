@@ -9,7 +9,7 @@
 - **פרודקשן** (https://www.majida-beauty.online, פרויקט Vercel `majida-beaute`): מריץ את הקוד עד הקומיט `b32bba5`. WhatsApp במצב mock. אין שליחה אמיתית.
 - **סעיף 14 (תבניות WhatsApp מאושרות, PLAN §14)**: הקוד נכתב ועובר בדיקות מול mocks בלבד (tsc נקי, 1755 בדיקות עברו). הקוד נמצא בענף **`wip/whatsapp-templates`** (לא ב-`main`). לעבוד מהענף הזה, ולמזג ל-`main` רק אחרי הפעלה מוצלחת.
 - **מיגרציית DB של סעיף 14 כבר הורצה בפרודקשן** (2026-12-01, 8 עמודות נוספו ואומתו ב-Neon; DB משותף ללוקאל ולפרודקשן). היא תואמת לאחור, והקוד הישן ממשיך לעבוד.
-- **מייל יומי לאדמין (FR-FU-07) לא ממומש:** `lib/followups/email.ts` רק כותב ל-console. נדרש מזהה ספק מייל (Resend/SendGrid), `EMAIL_PROVIDER_API_KEY`, `EMAIL_FROM_ADDRESS`, `ADMIN_EMAIL`.
+- **התזכורת היומית לבעלים (FR-FU-07) נשלחת ב-WhatsApp דרך תבנית `admin_daily_followups`; אין מייל.** (PLAN §15; מודול המייל נמחק ב-15.6.) הנמען הוא מספר המרפאה מ-`CLINIC_WHATSAPP_URL` (`+972507880006`), או `ADMIN_REMINDER_PHONE` (E.164, עקיפה אופציונלית בפרודקשן). **לא** משתמשים ב-`ADMIN_PHONE` (זה מספר בדיקות קמפיין בלבד). התבנית **ממתינה לאישור הבעלים של הנוסח** ולא הוגשה ל-Meta. ההודעה נשלחת רק כשמספר המשימות הפתוחות > 0.
 - **הגדרות Twilio Console:** ה-webhook ו-status callback של השולח `+972559223456` הוגדרו ל-`https://www.majida-beauty.online/api/whatsapp/webhook` (2026-12-01, ללא Messaging Service).
 - **לא בוצע ואסור לבצע ללא אישור מפורש של הבעלים**: מיגרציית DB, הגשת תבניות ל-Meta, משתני Twilio ב-Vercel, פריסה, הודעת בדיקה אמיתית.
 
@@ -18,27 +18,36 @@
 1. קומיט ודחיפה של קוד סעיף 14. **זהירות:** אם ל-Vercel מחובר חיבור Git, דחיפה ל-main עלולה לפרוס אוטומטית לפני המיגרציה. אם יש ספק, לדחוף לענף נפרד.
 2. ~~הרצת המיגרציה על DB הפרודקשן~~ **בוצע** (2026-12-01).
 3. משתני סביבה בפרודקשן (בלי להדפיס ערכים): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `WHATSAPP_MODE=real`, `TWILIO_WEBHOOK_URL=https://www.majida-beauty.online/api/whatsapp/webhook`, `CLINIC_ADDRESS`.
-4. יצירת 4 התבניות והגשתן ל-Meta: `npx tsx scripts/whatsapp-templates.ts create`, אחר כך `submit <name> --confirm-submit`, אחר כך `sync`. אישור Meta יכול לקחת שעות עד ימים.
+4. יצירת 7 התבניות והגשתן ל-Meta (כולל `admin_daily_followups`, `consent_signing_link`, `appointment_confirmation`, רק לאחר אישור הבעלים של הנוסחים): `npx tsx scripts/whatsapp-templates.ts create`, אחר כך `submit <name> --confirm-submit`, אחר כך `sync`. אישור Meta יכול לקחת שעות עד ימים.
 5. הבעלים מגדיר בקונסולת Twilio את ה-webhook ואת status-callback לכתובת שבסעיף 3.
 6. הבעלים מריץ `vercel --prod --yes` בטרמינל שלו (ה-classifier חוסם זאת מהסוכן). הפריסה גם מיישמת את שינוי הדומיין.
 7. smoke test, והודעת בדיקה אחת בלבד לטלפון הבדיקה של הבעלים, באישורו. לאחר מכן להחליף `WHATSAPP_MODE` ל-real.
+8. (§16, פעולות בעלים) אישור שני הנוסחים `consent_signing_link` ו-`appointment_confirmation`; פריסה הכוללת 16.5–16.7; החלטה על נעילת קמפיין SENDING; ורק אז הקמת ה-job ב-cron-job.org לפי `docs/cron-setup.md` (כולל בדיקת 401 לפני כל בדיקה שמפעילה משימות).
 
 ## החלטות פתוחות של הבעלים
 
-- **cron:** `vercel.json` מריץ `0 6 * * *` (יומי), אבל חלונות התזכורת הם ±10 דקות. נדרש Vercel Pro (כל 5 דקות) או cron חיצוני שקורא ל-`/api/cron/run` עם `CRON_SECRET`.
-- תבניות נוספות: קישור חתימת הסכמה (`consent_signing_link`, כרגע טקסט חופשי ב-`app/api/consent-tokens/route.ts`) ואישור תור (`appointment_confirmation`).
+- **cron (החלטה, PLAN §16, 2026-12-01):** Vercel נשאר Hobby (cron מובנה אחד, פעם ביום, `0 6 * * *`, לא נערך). תזכורות כל 5 דקות = cron **חיצוני** (cron-job.org) שקורא ל-`GET https://www.majida-beauty.online/api/cron/run` עם `Authorization: Bearer <CRON_SECRET>`. מדריך מלא והוראות אימות (401 / 200) ב-`docs/cron-setup.md`. **לא מוקם עד שמשימות 16.5–16.7 פרוסות** (הגנה מפני שליחה כפולה והתראת "פעם ביום" לבעלים).
+- **חסינות כפילות (§16, ללא שינוי סכמה):** תזכורות 24h/3h — claim אטומי לפני שליחה (16.6). תזכורת הבעלים — פעם ביום לפי יום ישראלי, עם מגבלת 3 כשלונות ביום (16.5). מעקבים וכפילויות AdminTask — בדיקה מוקדמת + אימות אחרי יצירה, best-effort בלבד (16.7). קמפיינים — claim אטומי SCHEDULED→SENDING.
 - נעילת עריכת תבנית מאושרת בצד שרת (409) ב-`PATCH /api/whatsapp/templates/:id`.
-- הסרת לוג מספרי טלפון ב-`lib/whatsapp/mock.ts`.
 - PLAN 2.24.1 (גופן כותרות: David Libre מול Frank Ruhl Libre), 2.24.4 (תמונות אמיתיות מהקליניקה), 11.8 (ייבוא לקוחות מ-Excel).
 
-## נוסחי התבניות הסופיים (מאושרים על ידי הבעלים, ניסוח נשי)
+### החלטות פתוחות של הבעלים (§16)
+
+- **מיגרציה: unique חלקי** על `Message(sourceType, sourceId)` לסטטוסים שאינם `FAILED`, ו-`AdminTask` על `followUpId` ב-OPEN. סוגר את שארית המירוץ במעקבים ובתזכורת הבעלים. **לא בוצעה; לא לבצע ללא אישור.**
+- **נעילת קמפיין ב-SENDING:** הלולאה על קמפיינים בסטטוס SENDING אינה נעולה; שתי ריצות חופפות עלולות לשלוח שוב לאותם נמענים שיווקיים. דורש lease/`lockedUntil` או הגבלה לריצה אחת לכל קמפיין. **מומלץ להחליט לפני הפעלת cron-job.org.**
+- צמצום ניסיונות חוזרים ל-FAILED בתזכורות (16.6), והשארת ה-cron היומי ב-`vercel.json` כגיבוי.
+
+## נוסחי התבניות הסופיים (7; ארבע הראשונות אושרו על ידי הבעלים, ניסוח נשי)
 
 1. `appointment_reminder_24h` (UTILITY, כפתורים "מאשרת" | "צריכה לשנות")
 2. `appointment_reminder_3h` (UTILITY, ללא כפתורים)
 3. `post_treatment_followup` (UTILITY, תזכורת מעקב, ללא כפתורים)
-4. `promo_general` (MARKETING, כפתור "הסרה")
+4. `promo_general` (MARKETING, כפתור "הסרה"; נוסח "לפרטים נוספים: {{3}}")
+5. `admin_daily_followups` (UTILITY, ללא כפתורים; תזכורת יומית לבעלים, **ממתין לאישור הבעלים** ולא הוגש)
+6. `consent_signing_link` (UTILITY, ללא כפתורים; קישור חתימה על הסכמה, §16, **ממתין לאישור הבעלים** ולא הוגש; סיכון URL משתנה מול Meta)
+7. `appointment_confirmation` (UTILITY, ללא כפתורים; אישור תור, §16, **ממתין לאישור הבעלים** ולא הוגש)
 
-הנוסח המלא ב-`lib/whatsapp/template-definitions.ts` וב-`docs/whatsapp-templates.md`.
+הנוסח המלא ב-`lib/whatsapp/template-definitions.ts` וב-`docs/whatsapp-templates.md`. סך הכל **7 תבניות**; ארבע הראשונות אושרו על ידי הבעלים, שלוש האחרונות טרם (משימה 16.9 (א)).
 
 ## כללי עבודה שחשוב להכיר
 

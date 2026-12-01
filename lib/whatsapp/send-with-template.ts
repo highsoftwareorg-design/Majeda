@@ -38,8 +38,11 @@ export interface SendTemplatedParams {
   values: TemplateValues;
   /** מזהה רשומת Message (נוצרת לפני הקריאה ע"י הקורא) */
   messageId: string;
-  /** מזהה הלקוח/ה — לבדיקת חלון השירות */
-  clientId: string;
+  /**
+   * מזהה הלקוח/ה — לבדיקת חלון השירות. אופציונלי (15.3): לנמען ללא לקוח/ה (למשל הבעלים)
+   * אין חלון מזוהה ולכן נחשב מחוץ לחלון 24 שעות — במצב real ללא תבנית מאושרת → FAILED בלי קריאה ל-Twilio.
+   */
+  clientId?: string | null;
   /** גוף טקסט חופשי לשימוש בתוך חלון 24 שעות כשאין הגדרת תבנית (למשל appointment_confirmation) */
   fallbackBody?: string;
 }
@@ -139,7 +142,8 @@ export async function sendTemplatedMessage(
 
     // 2. מחוץ לחלון 24 שעות בזמן אמת — אין שליחה חופשית; בפרודקשן ללא תבנית מאושרת → FAILED
     if (isRealMode()) {
-      const inWindow = await isInCustomerServiceWindow(clientId);
+      // ללא clientId אין חלון מזוהה — נחשב מחוץ לחלון (לא קוראים ל-isInCustomerServiceWindow)
+      const inWindow = clientId ? await isInCustomerServiceWindow(clientId) : false;
       if (!inWindow) {
         return fail(messageId, NO_APPROVED_TEMPLATE_CODE, NO_APPROVED_TEMPLATE_MESSAGE);
       }

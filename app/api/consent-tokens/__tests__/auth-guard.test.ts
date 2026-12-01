@@ -15,7 +15,7 @@ import { vi, describe, it, expect, beforeEach } from "vitest";
 // מוקים — חייבים לפני ה-imports של ה-handlers
 // ---------------------------------------------------------------------------
 
-const { mockAuth, mockPrisma, mockSendTemplate } = vi.hoisted(() => {
+const { mockAuth, mockPrisma, mockSendTemplate, mockSendTemplatedMessage } = vi.hoisted(() => {
   const mockAuth = vi.fn();
   const mockPrisma = {
     signedConsent: { findFirst: vi.fn(), create: vi.fn() },
@@ -24,7 +24,8 @@ const { mockAuth, mockPrisma, mockSendTemplate } = vi.hoisted(() => {
     message: { create: vi.fn() },
   };
   const mockSendTemplate = vi.fn();
-  return { mockAuth, mockPrisma, mockSendTemplate };
+  const mockSendTemplatedMessage = vi.fn();
+  return { mockAuth, mockPrisma, mockSendTemplate, mockSendTemplatedMessage };
 });
 
 vi.mock("next/server", () => ({
@@ -47,6 +48,10 @@ vi.mock("@/lib/db/prisma", () => ({
 
 vi.mock("@/lib/whatsapp/index", () => ({
   whatsappService: { sendTemplate: mockSendTemplate },
+}));
+
+vi.mock("@/lib/whatsapp/send-with-template", () => ({
+  sendTemplatedMessage: mockSendTemplatedMessage,
 }));
 
 // ---------------------------------------------------------------------------
@@ -76,6 +81,7 @@ function expectNoDbOrServiceCalls() {
     mockPrisma.consentTemplate.findUnique,
     mockPrisma.message.create,
     mockSendTemplate,
+    mockSendTemplatedMessage,
   ];
   for (const fn of fns) {
     expect(fn).not.toHaveBeenCalled();

@@ -22,6 +22,13 @@ export type TwilioContentType = "twilio/text" | "twilio/quick-reply";
  */
 export const CLINIC_WHATSAPP_URL = "https://wa.me/972507880006";
 
+/**
+ * קישור לרשימת משימות המעקב של המערכת (לבעלים בלבד).
+ * קבוע סטטי בגוף התבנית `admin_daily_followups` — תבנית מאושרת אינה ניתנת לשינוי,
+ * ולכן לא משתנה לפי סביבה (לא NEXT_PUBLIC_APP_URL).
+ */
+export const ADMIN_TASKS_URL = "https://www.majida-beauty.online/tasks";
+
 export interface TemplateButton {
   /** כותרת שמוצגת ללקוחה (עד 25 תווים) */
   title: string;
@@ -98,7 +105,7 @@ export const TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
     category: "MARKETING",
     language: "he",
     twilioType: "twilio/quick-reply",
-    body: `שלום {{1}}, יש לנו הצעה מיוחדת ב-MAJIDA Beauté Center: {{2}}. לפרטים והזמנת תור: {{3}}. להסרה מרשימת התפוצה לחצי על "הסרה".`,
+    body: `שלום {{1}}, יש לנו הצעה מיוחדת ב-MAJIDA Beauté Center: {{2}}. לפרטים נוספים: {{3}}. להסרה מרשימת התפוצה לחצי על "הסרה".`,
     variableMap: ["firstName", "offerText", "offerLink"],
     examples: {
       "1": "דנה",
@@ -106,6 +113,47 @@ export const TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
       "3": CLINIC_WHATSAPP_URL,
     },
     buttons: [{ title: "הסרה", id: "promo_optout" }],
+  },
+  {
+    name: "admin_daily_followups",
+    category: "UTILITY",
+    language: "he",
+    twilioType: "twilio/text",
+    body: `שלום, תזכורת יומית ממערכת MAJIDA Beauté Center: מספר משימות המעקב הפתוחות שממתינות לטיפולך הוא {{1}}. לצפייה במשימות: ${ADMIN_TASKS_URL} . המשך יום נעים.`,
+    variableMap: ["openTaskCount"],
+    examples: {
+      "1": "3",
+    },
+    buttons: [],
+  },
+  {
+    name: "consent_signing_link",
+    category: "UTILITY",
+    language: "he",
+    twilioType: "twilio/text",
+    body: `שלום {{1}}, לפני הטיפול ב-MAJIDA Beauté Center נדרשת חתימה על טופס הסכמה. לחתימה לחצי על הקישור: {{2}} . הקישור אישי ותקף לזמן מוגבל. תודה.`,
+    variableMap: ["firstName", "signingUrl"],
+    examples: {
+      "1": "דנה",
+      "2": "https://www.majida-beauty.online/sign/abc123",
+    },
+    buttons: [],
+  },
+  {
+    name: "appointment_confirmation",
+    category: "UTILITY",
+    language: "he",
+    twilioType: "twilio/text",
+    body: `שלום {{1}}, התור שלך ב-MAJIDA Beauté Center נקבע: טיפול {{2}} ביום {{3}} בשעה {{4}}. כתובת: {{5}}. לשינוי או לשאלות: ${CLINIC_WHATSAPP_URL} . נשמח לראותך.`,
+    variableMap: ["firstName", "treatment", "date", "time", "address"],
+    examples: {
+      "1": "דנה",
+      "2": "פילינג כימי",
+      "3": "רביעי 25/11",
+      "4": "10:30",
+      "5": "רחוב הדוגמה 1, כרמיאל",
+    },
+    buttons: [],
   },
 ];
 
