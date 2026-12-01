@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
 import { parseCampaignInput } from "@/lib/campaigns/validation";
+import { findOfferError } from "@/lib/campaigns/offer-check";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -51,7 +52,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 
   const existing = await prisma.campaign.findUnique({
     where: { id },
-    select: { id: true, status: true },
+    select: { id: true, status: true, templateId: true, offerText: true },
   });
   if (!existing) {
     return NextResponse.json({ error: "קמפיין לא נמצא" }, { status: 404 });
@@ -92,6 +93,15 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     });
     if (!template) {
       return NextResponse.json({ error: "התבנית שנבחרה לא נמצאה" }, { status: 400 });
+    }
+  }
+  // נוסח הצעה חובה לתבנית שיווק עם contentSid (14.7) — נבדק רק כששדות התבנית/הנוסח משתנים
+  if (data.templateId !== undefined || data.offerText !== undefined) {
+    const effectiveTemplateId = data.templateId !== undefined ? data.templateId : existing.templateId;
+    const effectiveOfferText = data.offerText !== undefined ? data.offerText : existing.offerText;
+    const offerError = await findOfferError(effectiveTemplateId, effectiveOfferText);
+    if (offerError) {
+      return NextResponse.json({ error: offerError }, { status: 400 });
     }
   }
 

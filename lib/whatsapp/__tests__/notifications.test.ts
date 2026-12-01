@@ -15,19 +15,25 @@
  * הרצה: `npx vitest run lib/whatsapp/__tests__/notifications.test.ts`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // --- מוקים (חייבים להיות לפני ה-imports) ---
 
 const {
   mockFindUnique,
   mockMessageCreate,
+  mockMessageFindFirst,
+  mockMessageUpdateMany,
+  mockTemplateFindUnique,
   mockSendTemplate,
   mockIsQuietHour,
   mockIsShabbat,
 } = vi.hoisted(() => ({
   mockFindUnique: vi.fn(),
   mockMessageCreate: vi.fn(),
+  mockMessageFindFirst: vi.fn(),
+  mockMessageUpdateMany: vi.fn(),
+  mockTemplateFindUnique: vi.fn(),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_123" }),
   mockIsQuietHour: vi.fn().mockReturnValue(false),
   mockIsShabbat: vi.fn().mockReturnValue(false),
@@ -40,9 +46,17 @@ vi.mock("@/lib/db/prisma", () => ({
     },
     message: {
       create: mockMessageCreate,
+      findFirst: mockMessageFindFirst,
+      updateMany: mockMessageUpdateMany,
+    },
+    whatsAppTemplate: {
+      findUnique: mockTemplateFindUnique,
     },
   },
 }));
+
+/** כתובת מרפאה לבדיקות (ערך פיקטיבי). */
+const TEST_CLINIC_ADDRESS = "כתובת בדיקה, עיר בדיקה";
 
 vi.mock("@/lib/whatsapp/index", () => ({
   whatsappService: {
@@ -125,6 +139,17 @@ describe("sendAppointmentConfirmation", () => {
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
     // ברירת מחדל: שליחה מוצלחת
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_123" });
+    // 14.6: כתובת מרפאה מוגדרת; ברירת מחדל מצב Mock (WHATSAPP_MODE לא מוגדר)
+    process.env.CLINIC_ADDRESS = TEST_CLINIC_ADDRESS;
+    delete process.env.WHATSAPP_MODE;
+    mockTemplateFindUnique.mockResolvedValue(null); // appointment_confirmation אינה מוגדרת כתבנית מאושרת
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  afterEach(() => {
+    delete process.env.CLINIC_ADDRESS;
+    delete process.env.WHATSAPP_MODE;
   });
 
   // ===== בדיקה 1: יצירת רשומת Message עם sourceType ו-status נכונים =====
@@ -257,5 +282,58 @@ describe("sendAppointmentConfirmation", () => {
         messageId: "msg-77",
       })
     );
+    // 14.6: הודעת אישור נשלחת כטקסט חופשי עם הכתובת (אין תבנית מאושרת)
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBeUndefined();
+    expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
+    expect(arg.freeTextBody).toContain("לטיפול פנים");
+    expect(arg.freeTextBody).toContain("15/01/2026");
+  });
+
+  // ===== 14.6: כתובת חסרה — FAILED בלי שליחה =====
+
+  it("7. CLINIC_ADDRESS חסר — נרשמת הודעה FAILED (missing_clinic_address) ולא נשלחת", async () => {
+    delete process.env.CLINIC_ADDRESS;
+    mockFindUnique.mockResolvedValue(makeFakeAppointment());
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED", errorCode: "missing_clinic_address" }),
+      })
+    );
+  });
+
+  // ===== 14.6: מצב אמיתי — חלון שירות 24 שעות =====
+
+  it("8. מצב real + מחוץ לחלון 24 שעות — Twilio/שירות לא נקרא, Message FAILED (no_approved_template)", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockFindUnique.mockResolvedValue(makeFakeAppointment());
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED", errorCode: "no_approved_template" }),
+      })
+    );
+  });
+
+  it("9. מצב real + בתוך חלון 24 שעות — טקסט חופשי נשלח", async () => {
+    process.env.WHATSAPP_MODE = "real";
+    mockMessageFindFirst.mockResolvedValue({ id: "inbound-1" });
+    mockFindUnique.mockResolvedValue(makeFakeAppointment());
+
+    await sendAppointmentConfirmation("appt-1");
+
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBeUndefined();
+    expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
+    expect(mockMessageUpdateMany).not.toHaveBeenCalled();
   });
 });

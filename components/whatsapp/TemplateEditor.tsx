@@ -1,11 +1,14 @@
 "use client";
 
 /**
- * עורך תבניות WhatsApp (משימה 6.8, FR-WA-05).
+ * עורך תבניות WhatsApp (משימה 6.8, FR-WA-05; הרחבה 14.8 — סטטוס אישור ונעילת תבנית מאושרת).
  *
  * טופס ליצירת תבנית חדשה או עריכת תבנית קיימת.
  * מכיל: שם (readonly בעריכה), קטגוריה, גוף ההודעה, משתנים ושפה.
  * תצוגה מקדימה: גוף ההודעה עם {משתנה} מוחלף בערכים לדוגמה.
+ *
+ * 14.8: תבנית במצב APPROVED — כל השדות (גוף/קטגוריה/משתנים/שפה) לקריאה בלבד, עם הסבר בעברית.
+ * אין במסך כפתור הגשה ל-Meta — ההגשה מתבצעת ע"י הבעלים בלבד (ראו Notes/Risks §14).
  *
  * RTL, עברית, mobile-responsive.
  */
@@ -25,6 +28,11 @@ export interface WhatsAppTemplateData {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  /** שדות 14.2 — אופציונליים כדי לתמוך בתשובות ישנות של ה-API */
+  contentSid?: string | null;
+  approvalStatus?: string;
+  rejectionReason?: string | null;
+  approvalSyncedAt?: string | null;
 }
 
 interface TemplateEditorProps {
@@ -41,7 +49,7 @@ const SAMPLE_VALUES: Record<string, string> = {
   name: "מג׳ידה",
   date: "15/11/2026",
   time: "14:00",
-  treatment: "טיפול פנים",
+  treatment: "פילינג כימי",
   therapist: "מג׳ידה",
   address: "הרצל 1, תל אביב",
 };
@@ -56,8 +64,23 @@ function buildPreview(body: string, variables: string[]): string {
   return result;
 }
 
+/** תרגום קטגוריה לתצוגה (לקריאה בלבד) */
+function categoryText(cat: string): string {
+  return cat === "MARKETING" ? "שיווק (MARKETING)" : "שירות (UTILITY)";
+}
+
+/** תרגום שפה לתצוגה (לקריאה בלבד) */
+function languageText(lang: string): string {
+  return lang === "ar" ? "ערבית (ar)" : "עברית (he)";
+}
+
+const readOnlyFieldClass =
+  "rounded-lg border border-hairline-dark bg-champagne px-3 py-2 text-sm text-taupe";
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const isEditing = Boolean(template);
+  /** תבנית שאושרה ע"י Meta — לא ניתנת לעריכה (שינוי נוסח = תבנית חדשה) */
+  const readOnly = template?.approvalStatus === "APPROVED";
 
   const [name, setName] = useState(template?.name ?? "");
   const [category, setCategory] = useState(template?.category ?? "UTILITY");
@@ -81,6 +104,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    if (readOnly) return;
 
     const variables = parseVariables(variablesRaw);
     const bodyTrimmed = body.trim();
@@ -125,13 +149,6 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
     }
   }
 
-  function handleMetaAlert() {
-    // TODO: הגשה ל-Meta — יש לעשות ידנית דרך Meta Business Suite
-    alert(
-      "הגשה ל-Meta נדרשת ידנית דרך Meta Business Suite.\n\nלאחר קבלת אישור Meta, עדכני את שדה 'מאושר ע״י Meta' ידנית."
-    );
-  }
-
   const previewText = buildPreview(body, parseVariables(variablesRaw));
 
   return (
@@ -142,6 +159,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       className="space-y-6"
       aria-label={isEditing ? "עריכת תבנית" : "יצירת תבנית חדשה"}
     >
+      {/* הסבר לתבנית מאושרת — קריאה בלבד */}
+      {readOnly && (
+        <div
+          role="note"
+          className="rounded-lg border border-gold/40 bg-gold/5 px-4 py-3 text-sm text-charcoal"
+        >
+          <strong>תבנית מאושרת — לקריאה בלבד.</strong> תבנית מאושרת אינה ניתנת לעריכה; ליצירת נוסח חדש
+          הוסיפי תבנית חדשה (שם חדש, למשל עם סיומת <span dir="ltr">_v2</span>).
+        </div>
+      )}
+
       {/* שם התבנית */}
       <div>
         <label
@@ -153,7 +181,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         {isEditing ? (
           <div
             id="template-name"
-            className="rounded-lg border border-hairline-dark bg-champagne px-3 py-2 text-sm text-taupe"
+            className={readOnlyFieldClass}
           >
             {template!.name}
             <span className="me-2 text-xs text-taupe">(לא ניתן לשינוי)</span>
@@ -168,7 +196,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               onChange={(e) => setName(e.target.value)}
               placeholder="לדוגמה: appointment_reminder_24h"
               dir="ltr"
-              className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+              className="w-full min-h-11 rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
             />
             <p className="mt-1 text-xs text-taupe">
               אותיות לטיניות קטנות, ספרות וקו תחתון בלבד (לפי הנחיות Meta)
@@ -186,15 +214,21 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           >
             קטגוריה
           </label>
-          <select
-            id="template-category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-          >
-            <option value="UTILITY">שירות (UTILITY)</option>
-            <option value="MARKETING">שיווק (MARKETING)</option>
-          </select>
+          {readOnly ? (
+            <div id="template-category" className={readOnlyFieldClass}>
+              {categoryText(category)}
+            </div>
+          ) : (
+            <select
+              id="template-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full min-h-11 rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            >
+              <option value="UTILITY">שירות (UTILITY)</option>
+              <option value="MARKETING">שיווק (MARKETING)</option>
+            </select>
+          )}
         </div>
 
         <div>
@@ -204,15 +238,21 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           >
             שפה
           </label>
-          <select
-            id="template-language"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-          >
-            <option value="he">עברית (he)</option>
-            <option value="ar">ערבית (ar)</option>
-          </select>
+          {readOnly ? (
+            <div id="template-language" className={readOnlyFieldClass}>
+              {languageText(language)}
+            </div>
+          ) : (
+            <select
+              id="template-language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="w-full min-h-11 rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            >
+              <option value="he">עברית (he)</option>
+              <option value="ar">ערבית (ar)</option>
+            </select>
+          )}
         </div>
       </div>
 
@@ -224,18 +264,26 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         >
           משתנים (מופרדים בפסיק)
         </label>
-        <input
-          id="template-variables"
-          type="text"
-          value={variablesRaw}
-          onChange={(e) => setVariablesRaw(e.target.value)}
-          placeholder="לדוגמה: name, date, time"
-          dir="ltr"
-          className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-        />
-        <p className="mt-1 text-xs text-taupe">
-          שמות המשתנים שמשמשים בגוף ההודעה בפורמט {"{שם}"}, למשל: name, date, time
-        </p>
+        {readOnly ? (
+          <div id="template-variables" dir="ltr" className={readOnlyFieldClass}>
+            {variablesRaw || "—"}
+          </div>
+        ) : (
+          <>
+            <input
+              id="template-variables"
+              type="text"
+              value={variablesRaw}
+              onChange={(e) => setVariablesRaw(e.target.value)}
+              placeholder="לדוגמה: name, date, time"
+              dir="ltr"
+              className="w-full min-h-11 rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            />
+            <p className="mt-1 text-xs text-taupe">
+              שמות המשתנים שמשמשים בגוף ההודעה בפורמט {"{שם}"}, למשל: name, date, time
+            </p>
+          </>
+        )}
       </div>
 
       {/* גוף ההודעה */}
@@ -246,15 +294,24 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         >
           גוף ההודעה
         </label>
-        <textarea
-          id="template-body"
-          required
-          rows={5}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder={"לדוגמה: היי {name} 🤍 תורך לטיפול {treatment} ביום {date} בשעה {time} אצלנו במרפאה. בהמתנה!"}
-          className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold resize-y min-h-[120px]"
-        />
+        {readOnly ? (
+          <div
+            id="template-body"
+            className={`${readOnlyFieldClass} whitespace-pre-wrap text-charcoal`}
+          >
+            {body}
+          </div>
+        ) : (
+          <textarea
+            id="template-body"
+            required
+            rows={5}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={"לדוגמה: היי {name} 🤍 תורך לטיפול {treatment} ביום {date} בשעה {time} אצלנו במרפאה. בהמתנה!"}
+            className="w-full rounded-lg border border-hairline-dark bg-white px-3 py-2 text-sm text-charcoal placeholder:text-taupe focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold resize-y min-h-[120px]"
+          />
+        )}
       </div>
 
       {/* תצוגה מקדימה */}
@@ -269,21 +326,14 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         </div>
       )}
 
-      {/* הגשה ל-Meta — כפתור TODO */}
-      <div className="rounded-lg border border-gold/40 bg-gold/5 p-4">
-        <p className="text-sm text-charcoal mb-2">
-          <strong>הגשה לאישור Meta</strong> — נדרשת ידנית לאחר שמירת התבנית
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleMetaAlert}
-          className="border-gold text-charcoal hover:bg-gold/10"
-        >
-          הגש לאישור Meta
-        </Button>
-      </div>
+      {/* הערה: הגשה לאישור — ע"י הבעלים בלבד (אין כפתור הגשה במסך) */}
+      {!readOnly && (
+        <div className="rounded-lg border border-gold/40 bg-gold/5 p-4">
+          <p className="text-sm text-charcoal">
+            <strong>הגשה לאישור Meta:</strong> הגשה לאישור מתבצעת ע&quot;י הבעלים בלבד, ולא מתוך המסך הזה.
+          </p>
+        </div>
+      )}
 
       {/* הודעת שגיאה */}
       {errorMsg && (
@@ -297,17 +347,26 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
       {/* כפתורי פעולה */}
       <div className="flex gap-3 justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-          disabled={saving}
-        >
-          ביטול
-        </Button>
-        <Button type="submit" disabled={saving}>
-          {saving ? "שומר..." : "שמור"}
-        </Button>
+        {readOnly ? (
+          <Button type="button" variant="outline" onClick={onCancel} className="min-h-11">
+            חזרה לרשימה
+          </Button>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onCancel}
+              disabled={saving}
+              className="min-h-11"
+            >
+              ביטול
+            </Button>
+            <Button type="submit" disabled={saving} className="min-h-11">
+              {saving ? "שומר..." : "שמור"}
+            </Button>
+          </>
+        )}
       </div>
     </form>
   );

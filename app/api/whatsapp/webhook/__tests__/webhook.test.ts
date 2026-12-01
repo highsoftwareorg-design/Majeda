@@ -26,6 +26,7 @@ const {
   mockAppointmentStatusHistoryCreate,
   mockTransaction,
   mockClientUpdateMany,
+  mockMessageCreate,
 } = vi.hoisted(() => ({
   mockParseWebhookEvent: vi.fn(),
   mockMessageUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -35,6 +36,7 @@ const {
   mockAppointmentStatusHistoryCreate: vi.fn(),
   mockTransaction: vi.fn(),
   mockClientUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
+  mockMessageCreate: vi.fn().mockResolvedValue({ id: "msg-in-1" }),
 }));
 
 vi.mock("@/lib/whatsapp/index", () => ({
@@ -48,6 +50,7 @@ vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     message: {
       updateMany: mockMessageUpdateMany,
+      create: mockMessageCreate,
     },
     client: {
       findFirst: mockClientFindFirst,
@@ -179,6 +182,27 @@ describe("POST /api/whatsapp/webhook", () => {
     );
   });
 
+  it("inbound 'הסרה' (כפתור promo_general) — מעדכן marketingConsentChannel=none ו-marketingConsentAt", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      body: "הסרה",
+    });
+
+    const req = makePostRequest({ dummy: true });
+    const response = await POST(req as Parameters<typeof POST>[0]);
+
+    expect(response.status).toBe(200);
+    expect(mockClientUpdateMany).toHaveBeenCalledOnce();
+    expect(mockClientUpdateMany).toHaveBeenCalledWith({
+      where: { phone: "+972501234567" },
+      data: {
+        marketingConsentChannel: "none",
+        marketingConsentAt: expect.any(Date),
+      },
+    });
+  });
+
   it("מחזיר 200 גם כאשר parseWebhookEvent מחזיר null (אין אירוע)", async () => {
     mockParseWebhookEvent.mockReturnValue(null);
 
@@ -226,6 +250,164 @@ describe("POST /api/whatsapp/webhook", () => {
     expect(mockAppointmentUpdate).not.toHaveBeenCalled();
     expect(mockAppointmentStatusHistoryCreate).not.toHaveBeenCalled();
     expect(mockTransaction).not.toHaveBeenCalled();
+    // גם לא נשמרת הודעה נכנסת (task 14.5)
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+  });
+
+  it("inbound_message — יוצר Message נכנס (direction=inbound, DELIVERED) ללא תוכן, עם clientId", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      body: "שלום, יש לי שאלה",
+    });
+    mockClientFindFirst.mockResolvedValue({ id: "client-1" });
+
+    const response = await POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+
+    expect(response.status).toBe(200);
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    const data = mockMessageCreate.mock.calls[0][0].data;
+    expect(data).toEqual({
+      clientId: "client-1",
+      channel: "whatsapp",
+      direction: "inbound",
+      status: "DELIVERED",
+    });
+    // מזעור PII: אין שמירת טקסט ההודעה
+    expect(data).not.toHaveProperty("content");
+    expect(JSON.stringify(mockMessageCreate.mock.calls)).not.toContain("שלום, יש לי שאלה");
+  });
+
+  it("inbound_message ממספר לא מוכר — Message נכנס עם clientId=null", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972509999999",
+      body: "היי",
+    });
+    mockClientFindFirst.mockResolvedValue(null);
+
+    await POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(mockMessageCreate.mock.calls[0][0].data.clientId).toBeNull();
+    expect(mockMessageCreate.mock.calls[0][0].data.direction).toBe("inbound");
+  });
+
+  it("לחיצת כפתור buttonPayload=appt_confirm (ללא טקסט) — מעדכן Appointment ל-CONFIRMED", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      buttonPayload: "appt_confirm",
+    });
+    mockClientFindFirst.mockResolvedValue({ id: "client-1" });
+    mockAppointmentFindFirst.mockResolvedValue({
+      id: "appt-1",
+      clientId: "client-1",
+      status: "SCHEDULED",
+      notes: null,
+    });
+    mockTransaction.mockImplementation(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
+    mockAppointmentUpdate.mockResolvedValue({});
+    mockAppointmentStatusHistoryCreate.mockResolvedValue({ id: "hist-1" });
+
+    const response = await POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+
+    expect(response.status).toBe(200);
+    expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "appt-1" }, data: { status: "CONFIRMED" } })
+    );
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+  });
+
+  it("הודעה 'צריכה לשנות' — מסמן את הערות התור לטיפול קבלה", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      body: "צריכה לשנות",
+    });
+    mockClientFindFirst.mockResolvedValue({ id: "client-1" });
+    mockAppointmentFindFirst.mockResolvedValue({
+      id: "appt-1",
+      clientId: "client-1",
+      status: "CONFIRMED",
+      notes: null,
+    });
+    mockAppointmentUpdate.mockResolvedValue({});
+
+    await POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+
+    expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "appt-1" },
+        data: { notes: expect.stringContaining("לטיפול קבלה") },
+      })
+    );
+  });
+
+  it("buttonPayload=promo_optout — מעדכן marketingConsentChannel=none", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      buttonPayload: "promo_optout",
+    });
+
+    await POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+
+    expect(mockClientUpdateMany).toHaveBeenCalledWith({
+      where: { phone: "+972501234567" },
+      data: { marketingConsentChannel: "none", marketingConsentAt: expect.any(Date) },
+    });
+  });
+
+  it("בקשה עם Content-Type application/x-www-form-urlencoded (Twilio) — מפרסרת את השדות ומעבירה את החתימה", async () => {
+    mockParseWebhookEvent.mockReturnValue({
+      type: "inbound_message",
+      from: "whatsapp:+972501234567",
+      body: "מאשרת",
+    });
+    mockClientFindFirst.mockResolvedValue({ id: "client-1" });
+    mockAppointmentFindFirst.mockResolvedValue({
+      id: "appt-1",
+      clientId: "client-1",
+      status: "SCHEDULED",
+      notes: null,
+    });
+    mockTransaction.mockImplementation(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
+    mockAppointmentUpdate.mockResolvedValue({});
+    mockAppointmentStatusHistoryCreate.mockResolvedValue({ id: "hist-1" });
+
+    const form = new URLSearchParams({
+      From: "whatsapp:+972501234567",
+      Body: "מאשרת",
+      ButtonPayload: "appt_confirm",
+      MessageSid: "SM_FORM_1",
+    });
+    const req = new Request("http://localhost/api/whatsapp/webhook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "x-twilio-signature": "form-sig",
+      },
+      body: form.toString(),
+    });
+
+    const response = await POST(req as Parameters<typeof POST>[0]);
+
+    expect(response.status).toBe(200);
+    // הפרמטרים נשלחים לאימות החתימה כ-record של מחרוזות (כפי ש-Twilio חותם)
+    expect(mockParseWebhookEvent).toHaveBeenCalledWith(
+      {
+        From: "whatsapp:+972501234567",
+        Body: "מאשרת",
+        ButtonPayload: "appt_confirm",
+        MessageSid: "SM_FORM_1",
+      },
+      "form-sig"
+    );
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "CONFIRMED" } })
+    );
   });
 
   it("מחזיר 200 גם כאשר זורקת שגיאה פנימית (מניעת retry-storm)", async () => {

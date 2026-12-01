@@ -13,17 +13,23 @@ import { prisma } from "@/lib/db/prisma";
 
 /**
  * GET /api/whatsapp/templates — רשימת תבניות.
- * פרמטר אופציונלי `category` (UTILITY | MARKETING) לסינון — משימה 9.2 (בחירת תבנית שיווקית).
+ * פרמטרים אופציונליים לסינון:
+ *  - `category` (UTILITY | MARKETING) — משימה 9.2 (בחירת תבנית שיווקית).
+ *  - `approvalStatus` (למשל APPROVED) — משימה 14.8 (קמפיין בוחר רק תבנית מאושרת).
+ * התשובה כוללת את כל שדות התבנית, כולל שדות 14.2 (contentSid, approvalStatus, rejectionReason, approvalSyncedAt).
  */
 export async function GET(request?: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "נדרשת התחברות" }, { status: 401 });
 
-  const category = request
-    ? new URL(request.url).searchParams.get("category")
-    : null;
+  const params = request ? new URL(request.url).searchParams : null;
+  const category = params?.get("category") ?? null;
+  const approvalStatus = params?.get("approvalStatus") ?? null;
   const templates = await prisma.whatsAppTemplate.findMany({
-    where: category ? { category } : undefined,
+    where: {
+      ...(category ? { category } : {}),
+      ...(approvalStatus ? { approvalStatus } : {}),
+    },
     orderBy: { createdAt: "desc" },
   });
   return NextResponse.json({ templates });

@@ -17,7 +17,7 @@
  * הרצה: `npx vitest run lib/followups/__tests__/scheduler.test.ts`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // --- Mocks (חייבים לפני ה-imports של המודולים הממוקים) ---
 
@@ -26,6 +26,8 @@ const {
   mockFollowUpUpdate,
   mockMessageCreate,
   mockWhatsAppTemplateFindUnique,
+  mockMessageFindFirst,
+  mockMessageUpdateMany,
   mockAdminTaskFindFirst,
   mockAdminTaskCreate,
   mockSendTemplate,
@@ -36,6 +38,8 @@ const {
   mockFollowUpUpdate: vi.fn().mockResolvedValue({}),
   mockMessageCreate: vi.fn().mockResolvedValue({ id: "msg-1" }),
   mockWhatsAppTemplateFindUnique: vi.fn().mockResolvedValue({ category: "UTILITY" }),
+  mockMessageFindFirst: vi.fn().mockResolvedValue(null),
+  mockMessageUpdateMany: vi.fn().mockResolvedValue({ count: 1 }),
   mockAdminTaskFindFirst: vi.fn().mockResolvedValue(null),
   mockAdminTaskCreate: vi.fn().mockResolvedValue({ id: "task-1" }),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_WA_123" }),
@@ -51,6 +55,8 @@ vi.mock("@/lib/db/prisma", () => ({
     },
     message: {
       create: mockMessageCreate,
+      findFirst: mockMessageFindFirst,
+      updateMany: mockMessageUpdateMany,
     },
     whatsAppTemplate: {
       findUnique: mockWhatsAppTemplateFindUnique,
@@ -97,8 +103,9 @@ const CLIENT_FOLLOW_UP = {
   client: MOCK_CLIENT,
   rule: {
     recipientType: "client",
-    clientTemplateId: "follow_up",
+    clientTemplateId: null, // ברירת מחדל: post_treatment_followup
     adminNote: null,
+    treatment: { name: "טיפול פנים" },
   },
 };
 
@@ -113,6 +120,7 @@ const ADMIN_FOLLOW_UP = {
     recipientType: "admin",
     clientTemplateId: null,
     adminNote: "ליצור קשר ידני",
+    treatment: { name: "טיפול פנים" },
   },
 };
 
@@ -130,6 +138,13 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_WA_123" });
     mockIsQuietHour.mockReturnValue(false);
     mockIsShabbat.mockReturnValue(false);
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+    delete process.env.WHATSAPP_MODE; // מצב Mock (ברירת מחדל בבדיקות)
+  });
+
+  afterEach(() => {
+    delete process.env.WHATSAPP_MODE;
   });
 
   // ════════════════════════════════════════════════════════
@@ -147,7 +162,12 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       expect(mockSendTemplate).toHaveBeenCalledOnce();
       const callArg = mockSendTemplate.mock.calls[0][0];
       expect(callArg.to).toBe(MOCK_CLIENT.phone);
-      expect(callArg.templateName).toBe("follow_up");
+      // 14.6: ללא clientTemplateId מוגדר → post_treatment_followup
+      expect(callArg.templateName).toBe("post_treatment_followup");
+      // משתנים: firstName + treatment (שם הטיפול מהכלל, ללא קידומת "טיפול")
+      expect(callArg.freeTextBody).toContain("פנים");
+      expect(callArg.freeTextBody).toContain("מג'ידה");
+      expect(callArg.freeTextBody).not.toMatch(/\{\{|undefined|null/);
     });
 
     it("followUp.update נקרא עם status=SENT לאחר שליחה", async () => {
@@ -217,6 +237,43 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       await processFollowUps();
 
       expect(mockAdminTaskCreate).not.toHaveBeenCalled();
+    });
+  });
+
+  // ════════════════════════════════════════════════════════
+  // 2b. 14.6 — מצב real: ללא תבנית מאושרת ומחוץ לחלון → לא נשלח, נשאר PENDING
+  // ════════════════════════════════════════════════════════
+
+  describe("14.6 — מצב real ללא תבנית מאושרת", () => {
+    beforeEach(() => {
+      process.env.WHATSAPP_MODE = "real";
+      mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+      mockWhatsAppTemplateFindUnique.mockResolvedValue({
+        category: "UTILITY",
+        approvalStatus: "NOT_SUBMITTED",
+        contentSid: null,
+      });
+      mockMessageFindFirst.mockResolvedValue(null); // מחוץ לחלון 24 שעות
+    });
+
+    it("הודעה FAILED (no_approved_template), לא נשלחת, ולא מסומנת SENT", async () => {
+      const result = await processFollowUps();
+
+      expect(mockSendTemplate).not.toHaveBeenCalled();
+      expect(mockMessageUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: "FAILED", errorCode: "no_approved_template" }),
+        })
+      );
+      const sentCall = mockFollowUpUpdate.mock.calls.find(
+        (call) => call[0]?.data?.status === "SENT"
+      );
+      expect(sentCall).toBeUndefined();
+      // לא נקבע messageId — הניסיון יחזור במחזור הבא
+      const linkCall = mockFollowUpUpdate.mock.calls.find((call) => call[0]?.data?.messageId);
+      expect(linkCall).toBeUndefined();
+      expect(result.sentToClient).toBe(0);
+      expect(result.skipped).toBe(1);
     });
   });
 

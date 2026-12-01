@@ -1,6 +1,7 @@
 /**
  * lib/whatsapp/mock.ts
  * Task 6.1 — מימוש Mock של שירות WhatsApp.
+ * Task 14.4 — שומר גם contentSid / contentVariables / composedBody.
  *
  * שומר רשומת Message ב-DB עם status=MOCK ומדפיס לקונסול את ההודעה שהייתה נשלחת.
  * משמש לפיתוח ובדיקות ללא אישורי Twilio/Meta אמיתיים.
@@ -15,13 +16,16 @@ import type {
 
 export class MockWhatsAppService implements WhatsAppService {
   async sendTemplate(params: SendTemplateParams): Promise<{ externalId: string }> {
-    const { to, templateName, variables, messageId } = params;
+    const { to, templateName, variables, messageId, contentSid, contentVariables, freeTextBody } =
+      params;
 
-    // בנה גוף הודעה מדומה על ידי החלפת משתנים
-    const composedBody = Object.entries(variables).reduce(
-      (body, [key, value]) => body.replace(new RegExp(`\\{${key}\\}`, "g"), value),
-      `[תבנית: ${templateName}]`
-    );
+    // בנה גוף הודעה מדומה: טקסט חופשי אם סופק, אחרת החלפת משתנים
+    const composedBody =
+      freeTextBody ??
+      Object.entries(variables).reduce(
+        (body, [key, value]) => body.replace(new RegExp(`\{${key}\}`, "g"), value),
+        `[תבנית: ${templateName}]`
+      );
 
     const mockSid = `MOCK_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -32,7 +36,7 @@ export class MockWhatsAppService implements WhatsAppService {
         status: "MOCK",
         externalId: mockSid,
         sentAt: new Date(),
-        content: { to, templateName, variables, composedBody } as Parameters<typeof prisma.message.update>[0]["data"]["content"],
+        content: { to, templateName, variables, contentSid, contentVariables, composedBody } as Parameters<typeof prisma.message.update>[0]["data"]["content"],
       },
     });
 

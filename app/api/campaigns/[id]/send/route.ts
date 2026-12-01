@@ -12,6 +12,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
+import { getTemplateById } from "@/lib/whatsapp/template-lookup";
+import { isQuietHour, isShabbat, nextAllowedSendTime } from "@/lib/whatsapp/quiet-hours";
+import { resolveApprovedMarketingTemplate } from "@/lib/campaigns/template-send";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -53,7 +56,14 @@ export async function POST(request: Request, { params }: RouteParams) {
 
   const campaign = await prisma.campaign.findUnique({
     where: { id },
-    select: { id: true, status: true, segmentId: true, templateId: true },
+    select: {
+      id: true,
+      status: true,
+      segmentId: true,
+      templateId: true,
+      offerText: true,
+      offerLink: true,
+    },
   });
   if (!campaign) {
     return NextResponse.json({ error: "קמפיין לא נמצא" }, { status: 404 });
@@ -71,18 +81,42 @@ export async function POST(request: Request, { params }: RouteParams) {
     );
   }
 
+  // תבנית שיווק חייבת להיות מאושרת (Meta) ונוסח ההצעה מלא — אחרת לא מפעילים שליחה (14.7)
+  const dbTemplate = await getTemplateById(campaign.templateId);
+  const resolution = resolveApprovedMarketingTemplate(dbTemplate, campaign);
+  if (!resolution.ok) {
+    return NextResponse.json({ error: resolution.error }, { status: 400 });
+  }
+
   const now = new Date();
   const isFuture = scheduledAt !== null && scheduledAt.getTime() > now.getTime();
+  // שעות שקט / שבת חלות גם על קמפיינים שיווקיים (החלטת בעלים): הקמפיין נקבע לשעה המותרת הבאה
+  const inQuietHours = !isFuture && (isQuietHour(now) || isShabbat(now));
+
+  let data: { status: string; scheduledAt?: Date | null; sentAt?: Date };
+  if (isFuture) {
+    data = { status: "SCHEDULED", scheduledAt };
+  } else if (inQuietHours) {
+    data = { status: "SCHEDULED", scheduledAt: nextAllowedSendTime(now) };
+  } else {
+    data = { status: "SENDING", scheduledAt: null, sentAt: now };
+  }
 
   try {
     const updated = await prisma.campaign.update({
       where: { id },
-      data: isFuture
-        ? { status: "SCHEDULED", scheduledAt }
-        : { status: "SENDING", scheduledAt: null, sentAt: now },
+      data,
       select: { id: true, status: true, scheduledAt: true, sentAt: true },
     });
-    return NextResponse.json({ campaign: updated });
+    return NextResponse.json({
+      campaign: updated,
+      ...(inQuietHours
+        ? {
+            notice:
+              "מחוץ לשעות השליחה המותרות (08:00–21:00, לא בשבת). הקמפיין נקבע להישלח בשעה המותרת הבאה.",
+          }
+        : {}),
+    });
   } catch {
     return NextResponse.json({ error: "אירעה שגיאה בהפעלת השליחה" }, { status: 500 });
   }

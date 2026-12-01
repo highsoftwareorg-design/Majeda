@@ -4,7 +4,8 @@
  * טופס יצירת קמפיין WhatsApp — 3 שלבים (משימה 9.2, FR-MK-01, FR-MK-07).
  *
  * שלב 1: שם קמפיין + בחירת סגמנט (GET /api/segments)
- * שלב 2: תבנית שיווקית (GET /api/whatsapp/templates?category=MARKETING), מדיה, כפתור קישור,
+ * שלב 2: תבנית שיווקית מאושרת בלבד (GET /api/whatsapp/templates?category=MARKETING&approvalStatus=APPROVED),
+ *        נוסח הצעה + קישור הצעה (14.8, עם מונה תווים ותצוגה מקדימה), מדיה, כפתור קישור,
  *        הערכת עלות (recipientCount × תעריף)
  * שלב 3: מועד שליחה (מיידי / מתוזמן), סיכום והערכת עלות, שמירה כטיוטה (POST /api/campaigns)
  *
@@ -17,6 +18,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { OFFER_TEXT_MAX } from "@/lib/campaigns/validation";
+import {
+  CLINIC_WHATSAPP_URL,
+  getTemplateDefinition,
+} from "@/lib/whatsapp/template-definitions";
 
 export interface SegmentOption {
   id: string;
@@ -27,6 +33,40 @@ export interface TemplateOption {
   id: string;
   name: string;
   body: string;
+  category?: string;
+  approvalStatus?: string;
+}
+
+/**
+ * תבנית שניתן לבחור לקמפיין: שיווקית (MARKETING) ומאושרת (APPROVED) בלבד (14.8).
+ * הסינון נעשה גם בשרת (query) וגם כאן — כך תבנית לא מאושרת לא תופיע בבחירה גם אם ה-API ישן.
+ */
+export function isSelectableMarketingTemplate(t: TemplateOption): boolean {
+  return t.category === "MARKETING" && t.approvalStatus === "APPROVED";
+}
+
+/**
+ * תצוגה מקדימה של גוף תבנית השיווק עם ערכים (14.8).
+ * ממפה {{n}} לפי variableMap של ההגדרה (firstName / offerText / offerLink). ללא הגדרה — הגוף נשאר כמו שהוא.
+ * טהורה (ללא גישה לרשת/DB).
+ */
+export function renderMarketingPreview(
+  body: string,
+  templateName: string,
+  offerText: string,
+  offerLink: string,
+): string {
+  const definition = getTemplateDefinition(templateName);
+  if (!definition) return body;
+  const values: Record<string, string> = {
+    firstName: "שרה",
+    offerText: offerText.trim() || "[נוסח ההצעה]",
+    offerLink: offerLink.trim() || CLINIC_WHATSAPP_URL,
+  };
+  return definition.variableMap.reduce(
+    (text, key, index) => text.replaceAll(`{{${index + 1}}}`, values[key] ?? ""),
+    body,
+  );
 }
 
 interface CampaignFormProps {
@@ -64,6 +104,15 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+/** בודק כתובת https תקינה (קישור ההצעה) */
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** הערכת עלות בש"ח; null אם מספר הנמענים עדיין לא ידוע */
 export function estimateCostIls(
   recipientCount: number | null | undefined,
@@ -88,6 +137,8 @@ export function CampaignForm({
   const [mediaUrl, setMediaUrl] = useState("");
   const [linkButtonUrl, setLinkButtonUrl] = useState("");
   const [linkButtonText, setLinkButtonText] = useState("");
+  const [offerText, setOfferText] = useState("");
+  const [offerLink, setOfferLink] = useState("");
   const [sendMode, setSendMode] = useState<"now" | "scheduled">("now");
   const [scheduledAtLocal, setScheduledAtLocal] = useState("");
 
@@ -121,10 +172,12 @@ export function CampaignForm({
 
     async function loadTemplates() {
       try {
-        const res = await fetch("/api/whatsapp/templates?category=MARKETING");
+        const res = await fetch(
+          "/api/whatsapp/templates?category=MARKETING&approvalStatus=APPROVED"
+        );
         if (!res.ok) throw new Error("templates");
         const data = (await res.json()) as { templates: TemplateOption[] };
-        if (!cancelled) setTemplates(data.templates);
+        if (!cancelled) setTemplates(data.templates.filter(isSelectableMarketingTemplate));
       } catch {
         if (!cancelled) setLoadError("טעינת התבניות נכשלה — נסי לרענן את הדף");
       } finally {
@@ -155,6 +208,18 @@ export function CampaignForm({
 
     if (current === 2) {
       if (!templateId) next.templateId = "נא לבחור תבנית שיווקית";
+      const offerValue = offerText.trim();
+      if (templateId && !offerValue) {
+        next.offerText = "נא להזין נוסח הצעה לקמפיין";
+      } else if (offerValue.length > OFFER_TEXT_MAX) {
+        next.offerText = `נוסח ההצעה לא יכול לעלות על ${OFFER_TEXT_MAX} תווים`;
+      } else if (/[\r\n\t]/.test(offerValue)) {
+        next.offerText = "נוסח ההצעה חייב להיות שורה אחת (ללא ירידת שורה)";
+      }
+      const offerLinkValue = offerLink.trim();
+      if (offerLinkValue && !isHttpsUrl(offerLinkValue)) {
+        next.offerLink = "קישור ההצעה אינו תקין (נדרש קישור שמתחיל ב-https://)";
+      }
       if (mediaUrl.trim() && !isHttpUrl(mediaUrl.trim())) {
         next.mediaUrl = "כתובת המדיה אינה תקינה (נדרש קישור שמתחיל ב-https://)";
       }
@@ -210,6 +275,8 @@ export function CampaignForm({
       mediaUrl: mediaUrl.trim() || null,
       linkButtonUrl: linkButtonUrl.trim() || null,
       linkButtonText: linkButtonText.trim() || null,
+      offerText: offerText.trim() || null,
+      offerLink: offerLink.trim() || null,
       scheduledAt:
         sendMode === "scheduled" && scheduledAtLocal
           ? new Date(scheduledAtLocal).toISOString()
@@ -374,16 +441,88 @@ export function CampaignForm({
             </select>
             {!templatesLoading && templates.length === 0 && (
               <p className="mt-1 text-sm text-taupe">
-                אין תבניות שיווקיות במערכת. יש ליצור תבנית מסוג שיווק בהגדרות התבניות.
+                אין תבניות שיווק מאושרות לבחירה. תבנית שיווק תופיע כאן רק לאחר שאושרה ע&quot;י Meta
+                וסונכרנה במסך ניהול התבניות.
               </p>
             )}
             {fieldError("templateId")}
-            {selectedTemplate && (
-              <p className="mt-2 rounded-lg bg-sand px-3 py-2 text-sm text-charcoal whitespace-pre-line">
-                {selectedTemplate.body}
-              </p>
-            )}
           </div>
+
+          <div>
+            <label htmlFor="campaign-offer-text" className={labelClass}>
+              נוסח ההצעה <span aria-hidden="true" className="text-red-600">*</span>
+            </label>
+            <input
+              id="campaign-offer-text"
+              type="text"
+              value={offerText}
+              onChange={(e) => setOfferText(e.target.value)}
+              maxLength={OFFER_TEXT_MAX}
+              placeholder="למשל: 10% הנחה על טיפולי פנים עד סוף החודש"
+              required
+              aria-invalid={Boolean(errors.offerText)}
+              aria-describedby={
+                errors.offerText
+                  ? "campaign-offerText-counter campaign-offerText-error"
+                  : "campaign-offerText-counter"
+              }
+              className={inputClass}
+            />
+            <p
+              id="campaign-offerText-counter"
+              className="mt-1 text-xs text-taupe"
+              aria-live="polite"
+            >
+              {offerText.length}/{OFFER_TEXT_MAX} תווים · שורה אחת בלבד
+            </p>
+            {fieldError("offerText")}
+          </div>
+
+          <div>
+            <label htmlFor="campaign-offer-link" className={labelClass}>
+              קישור ההצעה (אופציונלי)
+            </label>
+            <input
+              id="campaign-offer-link"
+              type="url"
+              dir="ltr"
+              inputMode="url"
+              value={offerLink}
+              onChange={(e) => setOfferLink(e.target.value)}
+              placeholder={`ברירת מחדל: ${CLINIC_WHATSAPP_URL}`}
+              aria-invalid={Boolean(errors.offerLink)}
+              aria-describedby={
+                errors.offerLink
+                  ? "campaign-offerLink-hint campaign-offerLink-error"
+                  : "campaign-offerLink-hint"
+              }
+              className={inputClass}
+            />
+            <p id="campaign-offerLink-hint" className="mt-1 text-xs text-taupe">
+              ריק = קישור ברירת המחדל של הקליניקה (וואטסאפ).
+            </p>
+            {fieldError("offerLink")}
+          </div>
+
+          {selectedTemplate && (
+            <div
+              role="region"
+              aria-label="תצוגה מקדימה של תבנית השיווק"
+              className="rounded-lg bg-sand px-3 py-3"
+            >
+              <p className="text-xs font-medium text-taupe mb-2">
+                תצוגה מקדימה (לנמענת לדוגמה, עם הערכים שהוזנו):
+              </p>
+              <p className="text-sm text-charcoal whitespace-pre-line break-words">
+                {renderMarketingPreview(
+                  selectedTemplate.body,
+                  selectedTemplate.name,
+                  offerText,
+                  offerLink
+                )}
+              </p>
+            </div>
+          )}
 
           <div>
             <label htmlFor="campaign-media" className={labelClass}>

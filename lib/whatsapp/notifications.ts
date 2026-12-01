@@ -1,6 +1,9 @@
 /**
  * lib/whatsapp/notifications.ts
  * Task 6.3 — שליחת הודעת אישור מיידית בעת קביעת תור (FR-WA-01).
+ * Task 14.6 — השליחה דרך sendTemplatedMessage. appointment_confirmation עדיין ללא תבנית מאושרת:
+ *   בתוך חלון 24 שעות נשלח טקסט חופשי (fallbackBody), מחוץ לחלון → FAILED (no_approved_template).
+ *   TODO: להגדיר תבנית UTILITY לאישור תור (ולאשר ב-Meta) ואז להוסיף אותה ל-template-definitions.
  *
  * שימוש:
  *   import { sendAppointmentConfirmation } from "@/lib/whatsapp/notifications";
@@ -8,19 +11,29 @@
  */
 
 import { prisma } from "@/lib/db/prisma";
-import { whatsappService } from "@/lib/whatsapp/index";
 import { isQuietHour, isShabbat } from "@/lib/whatsapp/quiet-hours";
+import {
+  getClinicAddress,
+  sendTemplatedMessage,
+  MISSING_CLINIC_ADDRESS_CODE,
+  MISSING_CLINIC_ADDRESS_MESSAGE,
+} from "@/lib/whatsapp/send-with-template";
+import {
+  clientNameOrFallback,
+  stripLeadingTreatmentWord,
+} from "@/lib/whatsapp/template-values";
 import { format } from "date-fns";
 import { toZonedTime } from "date-fns-tz";
 
 const ISRAEL_TZ = "Asia/Jerusalem";
-const CLINIC_ADDRESS = process.env.CLINIC_ADDRESS ?? "כתובת המרפאה";
+const TEMPLATE_NAME = "appointment_confirmation";
 
 /**
  * שולח הודעת אישור WhatsApp ללקוח/ה לאחר קביעת תור.
  * - יוצר רשומת Message ב-DB (תמיד).
  * - בשעות שקטות / שבת — משאיר כ-PENDING לשליחה מאוחרת ע"י cron.
  * - במצב mock (WHATSAPP_MODE != "real") — Message.status=MOCK.
+ * - כתובת מרפאה חסרה (CLINIC_ADDRESS) — Message FAILED (missing_clinic_address), בלי שליחה.
  */
 export async function sendAppointmentConfirmation(
   appointmentId: string
@@ -46,7 +59,28 @@ export async function sendAppointmentConfirmation(
   const therapistName = appointment.therapist ?? "";
   const clientName =
     `${appointment.client.firstName} ${appointment.client.lastName}`.trim();
-  const wazeLink = `https://waze.com/ul?q=${encodeURIComponent(CLINIC_ADDRESS)}`;
+  const clinicAddress = getClinicAddress();
+
+  // 2. כתובת חסרה — לא שולחים ערך ריק; רושמים Message FAILED
+  if (!clinicAddress) {
+    await prisma.message.create({
+      data: {
+        clientId: appointment.client.id,
+        channel: "whatsapp",
+        templateId: TEMPLATE_NAME,
+        content: { appointmentId },
+        direction: "outbound",
+        status: "FAILED",
+        errorCode: MISSING_CLINIC_ADDRESS_CODE,
+        errorMessage: MISSING_CLINIC_ADDRESS_MESSAGE,
+        sourceType: "appointment",
+        sourceId: appointmentId,
+      },
+    });
+    return;
+  }
+
+  const wazeLink = `https://waze.com/ul?q=${encodeURIComponent(clinicAddress)}`;
 
   const variables: Record<string, string> = {
     name: clientName,
@@ -54,16 +88,16 @@ export async function sendAppointmentConfirmation(
     time: timeStr,
     treatment: treatmentName,
     therapist: therapistName,
-    address: CLINIC_ADDRESS,
+    address: clinicAddress,
     wazeLink,
   };
 
-  // 2. יצירת רשומת Message בסטטוס PENDING
+  // 3. יצירת רשומת Message בסטטוס PENDING
   const message = await prisma.message.create({
     data: {
       clientId: appointment.client.id,
       channel: "whatsapp",
-      templateId: "appointment_confirmation",
+      templateId: TEMPLATE_NAME,
       content: variables,
       direction: "outbound",
       status: "PENDING",
@@ -72,17 +106,33 @@ export async function sendAppointmentConfirmation(
     },
   });
 
-  // 3. בדיקת שעות שקטות / שבת — לא שולחים; ה-cron יטפל בהמשך
+  // 4. בדיקת שעות שקטות / שבת — לא שולחים; ה-cron יטפל בהמשך
   const now = new Date();
   if (isQuietHour(now) || isShabbat(now)) {
     return;
   }
 
-  // 4. שליחה דרך שירות WhatsApp (mock או Twilio לפי WHATSAPP_MODE)
-  await whatsappService.sendTemplate({
+  // 5. טקסט חופשי לתוך חלון 24 שעות (אין תבנית מאושרת לאישור תור — ראו TODO בראש הקובץ)
+  const firstName = clientNameOrFallback(appointment.client.firstName);
+  const treatmentPhrase = stripLeadingTreatmentWord(appointment.treatment?.name ?? "");
+  const fallbackBody =
+    `שלום ${firstName}, התור שלך ב-MAJIDA Beauté Center` +
+    (treatmentPhrase ? ` לטיפול ${treatmentPhrase}` : "") +
+    ` נקבע ליום ${dateStr} בשעה ${timeStr}. כתובת: ${clinicAddress}.`;
+
+  // 6. שליחה דרך העזר המאוחד (mock או Twilio לפי WHATSAPP_MODE)
+  await sendTemplatedMessage({
     to: appointment.client.phone,
-    templateName: "appointment_confirmation",
-    variables,
+    templateName: TEMPLATE_NAME,
+    values: {
+      firstName,
+      treatment: treatmentPhrase,
+      date: dateStr,
+      time: timeStr,
+      address: clinicAddress,
+    },
     messageId: message.id,
+    clientId: appointment.client.id,
+    fallbackBody,
   });
 }

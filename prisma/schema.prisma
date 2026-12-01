@@ -557,6 +557,7 @@ model WhatsAppTemplate {
   // רשימת שמות המשתנים ב-JSON (מערך מחרוזות), למשל ["name", "date", "time"]
   variables      Json     @default("[]")
   // האם התבנית אושרה על-ידי Meta — יש לעדכן ידנית לאחר קבלת אישור
+  // (task 14.2: מסונכרן = approvalStatus==="APPROVED" לתאימות לאחור)
   approvedByMeta Boolean  @default(false)
   // שפת התבנית: 'he' (עברית) או 'ar' (ערבית)
   language       String   @default("he")
@@ -566,6 +567,22 @@ model WhatsAppTemplate {
   updatedAt      DateTime @updatedAt
   // Campaigns that use this template (task 9.1, FR-MK-01).
   campaigns      Campaign[]
+
+  // --- task 14.2: שדות תבנית Content API (כולם nullable / עם default) ---
+  // מזהה Content Template ב-Twilio (HX...)
+  contentSid        String?
+  // סטטוס אישור Meta: NOT_SUBMITTED | PENDING | APPROVED | REJECTED | PAUSED | DISABLED
+  // String ללא enum (כמו Message)
+  approvalStatus    String    @default("NOT_SUBMITTED")
+  // סיבת דחייה מ-Meta (אם נדחתה)
+  rejectionReason   String?
+  // מיפוי משתנים: מערך מסודר של מפתחות סמנטיים; האינדקס+1 = מספר {{n}}
+  // למשל ["firstName","treatment","date","time","address"]
+  variableMap       Json?
+  // כותרות כפתורי quick-reply (רק בתבנית 24 שעות)
+  buttons           Json?
+  // מועד סנכרון סטטוס האישור האחרון מול Twilio/Meta
+  approvalSyncedAt  DateTime?
 }
 
 // Campaign — קמפיין הודעות WhatsApp שיווקי (משימה 9.1, FR-MK-01, §12.1 Campaign).
@@ -584,6 +601,10 @@ model Campaign {
   // כפתור קישור (אופציונלי)
   linkButtonUrl    String?
   linkButtonText   String?
+  // נוסח הצעה משתנה לכל קמפיין (task 14.2) — משמש את המשתנה {{2}} בתבנית השיווק
+  offerText        String?
+  // קישור הצעה לקמפיין (task 14.2) — משמש את המשתנה {{3}} בתבנית השיווק
+  offerLink        String?
   // DRAFT | SCHEDULED | SENDING | SENT | CANCELLED
   status           String           @default("DRAFT")
   scheduledAt      DateTime?

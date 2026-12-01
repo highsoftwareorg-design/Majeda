@@ -35,6 +35,11 @@ export default async function WhatsAppTemplatesPage() {
     isActive: t.isActive,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
+    // שדות 14.2 — סטטוס אישור מול Meta (דרך Twilio), סיבת דחייה, מזהה Content ומועד סנכרון
+    contentSid: t.contentSid,
+    approvalStatus: t.approvalStatus,
+    rejectionReason: t.rejectionReason,
+    approvalSyncedAt: t.approvalSyncedAt ? t.approvalSyncedAt.toISOString() : null,
   }));
 
   return (

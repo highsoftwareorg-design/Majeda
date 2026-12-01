@@ -1,8 +1,10 @@
 /**
- * ולידציה משותפת לקמפיינים WhatsApp (משימה 9.1, FR-MK-01).
+ * ולידציה משותפת לקמפיינים WhatsApp (משימה 9.1, FR-MK-01; הרחבה 14.7 — נוסח והצעה).
  *
  * משמשת את POST /api/campaigns וגם את PATCH /api/campaigns/[id].
  * ב-PATCH כל השדות אופציונליים (עדכון חלקי); ב-POST רק `name` הוא חובה.
+ *
+ * הערה: הפרויקט אינו משתמש ב-zod (אין תלות כזו ב-package.json); הולידציה נכתבת ידנית כאן.
  *
  * הערה (פרטיות — §11): אין להדפיס ללוג את תוכן הבקשה.
  */
@@ -14,6 +16,10 @@ export interface CampaignInput {
   mediaUrl?: string | null;
   linkButtonUrl?: string | null;
   linkButtonText?: string | null;
+  /** נוסח ההצעה לקמפיין (משתנה {{2}} בתבנית השיווק). חובה כשהתבנית MARKETING עם contentSid — נבדק ב-route */
+  offerText?: string | null;
+  /** קישור ההצעה (משתנה {{3}}). ריק = ברירת מחדל: קישור הקליניקה (נקבע בשליחה, ראו template-send.ts) */
+  offerLink?: string | null;
   scheduledAt?: Date | null;
 }
 
@@ -24,10 +30,24 @@ export type CampaignParseResult =
 /** מגבלת תווים לכפתור תבנית WhatsApp (Meta) */
 const LINK_BUTTON_TEXT_MAX = 25;
 
+/** מגבלת תווים לנוסח ההצעה (משתנה בתבנית השיווק) */
+export const OFFER_TEXT_MAX = 200;
+
+/** הודעה לקמפיין עם תבנית שיווק שאין לו נוסח הצעה */
+export const OFFER_TEXT_REQUIRED_ERROR = "נוסח ההצעה הוא שדה חובה לקמפיין עם תבנית שיווק";
+
 function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
   } catch {
     return false;
   }
@@ -109,6 +129,29 @@ export function parseCampaignInput(
       };
     }
     data.linkButtonText = res.value;
+  }
+
+  // נוסח הצעה (14.7): עד 200 תווים, שורה אחת. החובה לתבנית שיווק נבדקת ב-route (לפי התבנית).
+  if (raw.offerText !== undefined) {
+    const res = optionalString(raw.offerText, "offerText");
+    if ("error" in res) return { ok: false, error: res.error };
+    if (res.value && res.value.length > OFFER_TEXT_MAX) {
+      return { ok: false, error: `נוסח ההצעה לא יכול לעלות על ${OFFER_TEXT_MAX} תווים` };
+    }
+    if (res.value && /[\r\n\t]/.test(res.value)) {
+      return { ok: false, error: "נוסח ההצעה חייב להיות שורה אחת (ללא ירידת שורה)" };
+    }
+    data.offerText = res.value;
+  }
+
+  // קישור הצעה (14.7): https בלבד. ריק = ברירת מחדל (קישור הקליניקה) בשליחה.
+  if (raw.offerLink !== undefined) {
+    const res = optionalString(raw.offerLink, "offerLink");
+    if ("error" in res) return { ok: false, error: res.error };
+    if (res.value && (!isHttpsUrl(res.value) || res.value.length > 2000)) {
+      return { ok: false, error: "קישור ההצעה אינו תקין (נדרש קישור https)" };
+    }
+    data.offerLink = res.value;
   }
 
   // מועד תזמון (ISO string או null)

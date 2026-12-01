@@ -21,13 +21,16 @@
  * הרצה: `npx vitest run lib/whatsapp/__tests__/reminders.test.ts`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // --- מוקים (חייבים להיות לפני ה-imports) ---
 
 const {
   mockFindMany,
   mockMessageCreate,
+  mockMessageFindFirst,
+  mockMessageUpdateMany,
+  mockTemplateFindUnique,
   mockAppointmentUpdate,
   mockSendTemplate,
   mockIsQuietHour,
@@ -35,6 +38,9 @@ const {
 } = vi.hoisted(() => ({
   mockFindMany: vi.fn(),
   mockMessageCreate: vi.fn(),
+  mockMessageFindFirst: vi.fn(),
+  mockMessageUpdateMany: vi.fn(),
+  mockTemplateFindUnique: vi.fn(),
   mockAppointmentUpdate: vi.fn(),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_TEST_123" }),
   mockIsQuietHour: vi.fn().mockReturnValue(false),
@@ -49,9 +55,22 @@ vi.mock("@/lib/db/prisma", () => ({
     },
     message: {
       create: mockMessageCreate,
+      findFirst: mockMessageFindFirst,
+      updateMany: mockMessageUpdateMany,
+    },
+    whatsAppTemplate: {
+      findUnique: mockTemplateFindUnique,
     },
   },
 }));
+
+/** כתובת מרפאה לבדיקות (ערך פיקטיבי, לא הערך האמיתי מ-.env). */
+const TEST_CLINIC_ADDRESS = "כתובת בדיקה, עיר בדיקה";
+
+/** תבנית מאושרת (ברירת מחדל לבדיקות התזכורות): מזהה Content פיקטיבי. */
+function approvedTemplate(name: string, contentSid: string) {
+  return { name, approvalStatus: "APPROVED", contentSid, approvedByMeta: true };
+}
 
 vi.mock("@/lib/whatsapp/index", () => ({
   whatsappService: {
@@ -151,6 +170,19 @@ describe("sendReminders24h", () => {
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
     mockAppointmentUpdate.mockResolvedValue({});
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_TEST_123" });
+    // 14.6: מצב אמיתי כדי לאכוף כללי אישור/חלון; תבנית 24h מאושרת כברירת מחדל
+    process.env.WHATSAPP_MODE = "real";
+    process.env.CLINIC_ADDRESS = TEST_CLINIC_ADDRESS;
+    mockTemplateFindUnique.mockResolvedValue(
+      approvedTemplate("appointment_reminder_24h", "HX_TEST_24H")
+    );
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  afterEach(() => {
+    delete process.env.WHATSAPP_MODE;
+    delete process.env.CLINIC_ADDRESS;
   });
 
   it("1. תור 24h קדימה עם reminder24hSentAt=null, status=SCHEDULED — יוצר Message ומסמן reminder24hSentAt", async () => {
@@ -267,6 +299,133 @@ describe("sendReminders24h", () => {
     expect(result.skipped).toBe(1);
   });
 
+  // ─── 14.6: חיווט לתבנית ───────────────────────────────────────────────────
+
+  it("14.6-a. תבנית מאושרת — שליחה עם contentSid + contentVariables לפי variableMap (ללא undefined)", async () => {
+    // 2026-11-25 08:00 UTC = רביעי 25/11, 10:00 שעון ישראל
+    mockFindMany.mockResolvedValue([
+      makeAppointment({ startTime: new Date("2026-11-25T08:00:00Z") }),
+    ]);
+
+    const result = await sendReminders24h();
+
+    expect(result.sent).toBe(1);
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBe("HX_TEST_24H");
+    expect(arg.contentVariables).toEqual({
+      "1": "שרה",
+      "2": "פנים", // "טיפול פנים" → הקידומת "טיפול" הוסרה (הנוסח כבר כולל "לטיפול")
+      "3": "רביעי 25/11",
+      "4": "10:00",
+      "5": TEST_CLINIC_ADDRESS,
+    });
+    expect(Object.values(arg.contentVariables).every((v) => typeof v === "string" && v !== "")).toBe(true);
+    expect(arg.freeTextBody).toBeUndefined();
+  });
+
+  it("14.6-b. Message.content שומר מזהה תור בלבד (ללא שם/טלפון)", async () => {
+    mockFindMany.mockResolvedValue([makeAppointment()]);
+
+    await sendReminders24h();
+
+    expect(mockMessageCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ content: { appointmentId: "appt-1" } }),
+      })
+    );
+  });
+
+  it("14.6-c. שם לקוחה חסר — ערך {{1}} הוא 'לקוחה יקרה' ולא ערך ריק", async () => {
+    mockFindMany.mockResolvedValue([
+      makeAppointment({
+        client: { id: "client-1", firstName: "  ", lastName: "לוי", phone: "+972501234567" },
+      }),
+    ]);
+
+    await sendReminders24h();
+
+    expect(mockSendTemplate.mock.calls[0][0].contentVariables["1"]).toBe("לקוחה יקרה");
+  });
+
+  it("14.6-d. תבנית לא מאושרת + מחוץ לחלון — Twilio לא נקרא, Message FAILED, ו-reminder24hSentAt לא מסומן", async () => {
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "appointment_reminder_24h",
+      approvalStatus: "NOT_SUBMITTED",
+      contentSid: null,
+    });
+    mockMessageFindFirst.mockResolvedValue(null); // אין הודעה נכנסת ב-24 שעות
+    mockFindMany.mockResolvedValue([makeAppointment()]);
+
+    const result = await sendReminders24h();
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED", errorCode: "no_approved_template" }),
+      })
+    );
+    // הסימון נקבע רק בהצלחה — FAILED לא מסמן
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+    expect(result.sent).toBe(0);
+    expect(result.skipped).toBe(1);
+  });
+
+  it("14.6-e. תבנית לא מאושרת + בתוך חלון 24 שעות — טקסט חופשי (ללא contentSid) ותזכורת מסומנת", async () => {
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "appointment_reminder_24h",
+      approvalStatus: "NOT_SUBMITTED",
+      contentSid: null,
+    });
+    mockMessageFindFirst.mockResolvedValue({ id: "inbound-1" }); // הלקוחה שלחה הודעה לאחרונה
+    mockFindMany.mockResolvedValue([
+      makeAppointment({ startTime: new Date("2026-11-25T08:00:00Z") }),
+    ]);
+
+    const result = await sendReminders24h();
+
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBeUndefined();
+    expect(typeof arg.freeTextBody).toBe("string");
+    expect(arg.freeTextBody).toContain(TEST_CLINIC_ADDRESS);
+    expect(arg.freeTextBody).toContain("לטיפול פנים");
+    expect(arg.freeTextBody).not.toMatch(/\{\{|undefined|null/);
+    expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
+    expect(result.sent).toBe(1);
+  });
+
+  it("14.6-f. CLINIC_ADDRESS חסר — לא נשלחת הודעה, Message FAILED עם missing_clinic_address, ולא מסומן", async () => {
+    delete process.env.CLINIC_ADDRESS;
+    mockFindMany.mockResolvedValue([makeAppointment()]);
+
+    const result = await sendReminders24h();
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+          errorCode: "missing_clinic_address",
+        }),
+      })
+    );
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+    expect(result.sent).toBe(0);
+    expect(result.skipped).toBe(1);
+  });
+
+  it("14.6-g. שגיאת שליחה (Twilio נכשל) — הפונקציה לא זורקת, והתזכורת לא מסומנת", async () => {
+    mockSendTemplate.mockRejectedValue(Object.assign(new Error("boom +972501234567"), { code: 21211 }));
+    mockFindMany.mockResolvedValue([makeAppointment()]);
+
+    const result = await sendReminders24h();
+
+    expect(result.sent).toBe(0);
+    expect(result.skipped).toBe(1);
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+  });
+
   it("חלון שאילתה — findMany נקרא עם תנאי reminder24hSentAt: null ו-status in [SCHEDULED, CONFIRMED]", async () => {
     mockFindMany.mockResolvedValue([]);
 
@@ -308,6 +467,68 @@ describe("sendReminders3h", () => {
     mockMessageCreate.mockResolvedValue({ ...FAKE_MESSAGE, templateId: "appointment_reminder_3h" });
     mockAppointmentUpdate.mockResolvedValue({});
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_3H_123" });
+    // 14.6: מצב אמיתי + תבנית 3h מאושרת כברירת מחדל
+    process.env.WHATSAPP_MODE = "real";
+    process.env.CLINIC_ADDRESS = TEST_CLINIC_ADDRESS;
+    mockTemplateFindUnique.mockResolvedValue(
+      approvedTemplate("appointment_reminder_3h", "HX_TEST_3H")
+    );
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+  });
+
+  afterEach(() => {
+    delete process.env.WHATSAPP_MODE;
+    delete process.env.CLINIC_ADDRESS;
+  });
+
+  it("14.6-3h-a. תבנית 3h מאושרת — contentVariables עם 4 משתנים לפי variableMap (ללא תאריך)", async () => {
+    mockFindMany.mockResolvedValue([
+      makeAppointment({ status: "SCHEDULED", reminder3hSentAt: null, startTime: new Date("2026-11-25T08:00:00Z") }),
+    ]);
+
+    const result = await sendReminders3h();
+
+    expect(result.sent).toBe(1);
+    const arg = mockSendTemplate.mock.calls[0][0];
+    expect(arg.contentSid).toBe("HX_TEST_3H");
+    expect(arg.contentVariables).toEqual({
+      "1": "שרה",
+      "2": "פנים",
+      "3": "10:00",
+      "4": TEST_CLINIC_ADDRESS,
+    });
+  });
+
+  it("14.6-3h-b. שליחה FAILED (מחוץ לחלון, לא מאושרת) — reminder3hSentAt לא מסומן", async () => {
+    mockTemplateFindUnique.mockResolvedValue({
+      name: "appointment_reminder_3h",
+      approvalStatus: "PENDING",
+      contentSid: "HX_TEST_3H",
+    });
+    mockFindMany.mockResolvedValue([makeAppointment({ reminder3hSentAt: null })]);
+
+    const result = await sendReminders3h();
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+    expect(result.sent).toBe(0);
+    expect(result.skipped).toBe(1);
+  });
+
+  it("14.6-3h-c. CLINIC_ADDRESS חסר — FAILED missing_clinic_address ולא נשלח", async () => {
+    delete process.env.CLINIC_ADDRESS;
+    mockFindMany.mockResolvedValue([makeAppointment({ reminder3hSentAt: null })]);
+
+    const result = await sendReminders3h();
+
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockMessageCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "FAILED", errorCode: "missing_clinic_address" }),
+      })
+    );
+    expect(result.sent).toBe(0);
   });
 
   it("4. תור 3h קדימה עם reminder3hSentAt=null — יוצר Message ומסמן reminder3hSentAt", async () => {

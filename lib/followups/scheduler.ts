@@ -8,13 +8,19 @@
  *   1. recipientType = client | both → שליחת WhatsApp ללקוח/ה (פעם אחת בלבד — לפי messageId).
  *      - מחוץ לשעות (quiet hours / שבת) → נדחה למחזור הבא.
  *      - תבנית שיווקית (MARKETING) ללקוח/ה ללא הסכמה לדיוור → לא נשלחת.
+ *      - שליחה דרך sendTemplatedMessage (14.6): ללא תבנית מאושרת ומחוץ לחלון → FAILED, והמעקב נשאר PENDING
+ *        לניסיון במחזור הבא (לא מסומן SENT).
  *   2. recipientType = admin | both → יצירת AdminTask (רק אם אין כבר משימה OPEN למעקב).
  *   3. עדכון סטטוס: admin → SENT; both → SENT לאחר שהחלק של הלקוח הושלם.
  */
 
 import { prisma } from '@/lib/db/prisma';
-import { whatsappService } from '@/lib/whatsapp/index';
 import { isQuietHour, isShabbat } from '@/lib/whatsapp/quiet-hours';
+import { sendTemplatedMessage } from '@/lib/whatsapp/send-with-template';
+import { clientNameOrFallback, stripLeadingTreatmentWord } from '@/lib/whatsapp/template-values';
+
+/** תבנית ברירת המחדל לתזכורת מעקב אחרי טיפול (UTILITY). */
+const DEFAULT_FOLLOWUP_TEMPLATE = 'post_treatment_followup';
 
 export interface ProcessFollowUpsResult {
   sentToClient: number;
@@ -42,7 +48,14 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
           marketingConsentChannel: true,
         },
       },
-      rule: { select: { recipientType: true, clientTemplateId: true, adminNote: true } },
+      rule: {
+        select: {
+          recipientType: true,
+          clientTemplateId: true,
+          adminNote: true,
+          treatment: { select: { name: true } },
+        },
+      },
     },
   });
 
@@ -72,7 +85,7 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
         skipped++;
         clientDone = rule.recipientType === 'both';
       } else {
-        const templateName = rule.clientTemplateId ?? 'follow_up';
+        const templateName = rule.clientTemplateId ?? DEFAULT_FOLLOWUP_TEMPLATE;
         const template = await prisma.whatsAppTemplate.findUnique({
           where: { name: templateName },
           select: { category: true },
@@ -88,13 +101,12 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
           clientDone = false;
         } else {
           try {
-            const clientName = `${client.firstName} ${client.lastName}`.trim();
             const message = await prisma.message.create({
               data: {
                 clientId: client.id,
                 channel: 'whatsapp',
                 templateId: templateName,
-                content: { name: clientName },
+                content: { followUpId: followUp.id },
                 direction: 'outbound',
                 status: 'PENDING',
                 sourceType: 'follow_up',
@@ -102,18 +114,28 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
               },
             });
 
-            await whatsappService.sendTemplate({
+            const result = await sendTemplatedMessage({
               to: client.phone,
               templateName,
-              variables: { name: clientName },
+              values: {
+                firstName: clientNameOrFallback(client.firstName),
+                treatment: stripLeadingTreatmentWord(rule.treatment?.name ?? ''),
+              },
               messageId: message.id,
+              clientId: client.id,
             });
 
-            await prisma.followUp.update({
-              where: { id: followUp.id },
-              data: { messageId: message.id },
-            });
-            sentToClient++;
+            if (result.ok) {
+              await prisma.followUp.update({
+                where: { id: followUp.id },
+                data: { messageId: message.id },
+              });
+              sentToClient++;
+            } else {
+              // לא נשלח (למשל אין תבנית מאושרת עדיין) — נשאר PENDING ונבדק שוב במחזור הבא
+              skipped++;
+              clientDone = false;
+            }
           } catch (err) {
             console.error('Follow-up send error:', err);
             skipped++;

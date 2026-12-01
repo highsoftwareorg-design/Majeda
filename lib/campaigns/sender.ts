@@ -1,34 +1,44 @@
 /**
  * lib/campaigns/sender.ts
  * Task 9.5 — שליחת קמפיין WhatsApp עם throttling (FR-MK-04, FR-MK-05).
+ * Task 14.7 — שליחה דרך תבנית שיווק מאושרת (Content API) בלבד, בדיקת הסכמה ברגע השליחה, שעות שקט.
  *
  * נקרא מה-handler המאוחד היחיד: app/api/cron/run/route.ts (Vercel Hobby = cron אחד בלבד).
  *
  * לוגיקה:
+ *   0. שעות שקט / שבת (quiet-hours.ts, החלטת בעלים — חלות גם על שיווק): המחזור נדחה כולו.
+ *      לא תופסים קמפיינים ולא משנים סטטוס; הקמפיינים נשארים SCHEDULED/SENDING ונשלחים במחזור הראשון בשעה המותרת.
  *   1. קמפיינים SCHEDULED שמועד התזמון שלהם עבר → נתפסים (claim) ל-SENDING.
- *   2. לכל קמפיין ב-SENDING: טוענים את הנמענים (getSegmentRecipients) ומדלגים על מי
- *      שכבר קיבל הודעה מהקמפיין הזה (Message עם sourceType/sourceId/clientId) — כך
- *      שמחזור נוסף ממשיך מאיפה שהפסיק.
- *   3. שליחה ב-batch של 10 הודעות, והמתנה של 1 שנייה בין batches.
+ *   2. לכל קמפיין ב-SENDING:
+ *      - תבנית לא מאושרת (או נוסח הצעה חסר) → לא נשלח דבר; הקמפיין חוזר ל-DRAFT (בלי שליחה חופשית).
+ *      - טוענים את הנמענים (getSegmentRecipients) ומדלגים על מי שכבר קיבל הודעה מהקמפיין הזה.
+ *   3. שליחה ב-batch של 10 הודעות, והמתנה של 1 שנייה בין batches. לפני כל batch: בדיקת הסכמה חוזרת
+ *      ברגע השליחה (marketingConsentChannel !== "none" ולא ארכוב) — מי שהסיר הסכמה בין חישוב הנמענים לשליחה לא מקבל.
  *   4. כשאין נמענים שנותרו → status=SENT, sentCount/recipientCount מעודכנים.
  *
  * הערה: תקציב זמן לכל הרצה (MAX_RUN_MS) מונע חריגה ממגבלת הזמן של פונקציית ה-cron;
  * קמפיין גדול ימשיך במחזור הבא.
  *
+ * הערה (עלות — 14.7): תבנית MARKETING מחויבת לכל הודעה (בניגוד ל-UTILITY). estimatedCostIls
+ * מחושב כ-recipientCount × WHATSAPP_COST_PER_MESSAGE_ILS — ללא שינוי לוגיקה כאן.
+ *
  * הערה (פרטיות — §11): אין להדפיס ללוג שמות, טלפונים או תוכן הודעות.
  */
 
 import { prisma } from "@/lib/db/prisma";
-import { whatsappService } from "@/lib/whatsapp/index";
 import {
   getSegmentRecipients,
   type CampaignRecipient,
 } from "@/lib/campaigns/recipients";
+import { getTemplateByName } from "@/lib/whatsapp/template-lookup";
+import { isQuietHour, isShabbat } from "@/lib/whatsapp/quiet-hours";
 import {
-  extractPlaceholders,
-  formatTodayIsrael,
-  renderTemplateBody,
-} from "@/lib/campaigns/preview";
+  buildCampaignValues,
+  resolveApprovedMarketingTemplate,
+  sendMarketingTemplate,
+  type CampaignOffer,
+  type ResolvedMarketingTemplate,
+} from "@/lib/campaigns/template-send";
 
 export const BATCH_SIZE = 10;
 export const BATCH_DELAY_MS = 1000;
@@ -44,6 +54,10 @@ export interface ProcessCampaignsResult {
   failed: number;
   /** קמפיינים שהסתיימו (status=SENT) במחזור הזה */
   completed: number;
+  /** true כשהמחזור נדחה כולו בשל שעות שקט/שבת (לא נתפס ולא נשלח דבר) */
+  deferredQuietHours: boolean;
+  /** קמפיינים שהוחזרו ל-DRAFT כי התבנית אינה מאושרת או שנוסח ההצעה חסר */
+  returnedToDraft: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -52,7 +66,21 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export async function processCampaigns(): Promise<ProcessCampaignsResult> {
   const deadline = Date.now() + MAX_RUN_MS;
   const now = new Date();
-  const result: ProcessCampaignsResult = { claimed: 0, sent: 0, failed: 0, completed: 0 };
+  const result: ProcessCampaignsResult = {
+    claimed: 0,
+    sent: 0,
+    failed: 0,
+    completed: 0,
+    deferredQuietHours: false,
+    returnedToDraft: 0,
+  };
+
+  // 0. שעות שקט / שבת — גם לקמפיינים שיווקיים (החלטת בעלים). לא נוגעים בסטטוסים: המחזור פשוט נדחה.
+  if (isQuietHour(now) || isShabbat(now)) {
+    console.info("[campaigns] שעות שקט — מחזור שליחת הקמפיינים נדחה");
+    result.deferredQuietHours = true;
+    return result;
+  }
 
   // 1. תפיסת קמפיינים מתוזמנים שהגיע מועדם (claim אטומי מול הרצות מקבילות)
   const due = await prisma.campaign.findMany({
@@ -74,7 +102,9 @@ export async function processCampaigns(): Promise<ProcessCampaignsResult> {
     select: {
       id: true,
       segmentId: true,
-      template: { select: { name: true, body: true } },
+      offerText: true,
+      offerLink: true,
+      template: { select: { name: true } },
     },
   });
 
@@ -84,21 +114,23 @@ export async function processCampaigns(): Promise<ProcessCampaignsResult> {
     result.sent += outcome.sent;
     result.failed += outcome.failed;
     if (outcome.completed) result.completed += 1;
+    if (outcome.returnedToDraft) result.returnedToDraft += 1;
   }
 
   return result;
 }
 
-interface SendableCampaign {
+interface SendableCampaign extends CampaignOffer {
   id: string;
   segmentId: string | null;
-  template: { name: string; body: string } | null;
+  template: { name: string } | null;
 }
 
 interface CampaignRunOutcome {
   sent: number;
   failed: number;
   completed: boolean;
+  returnedToDraft: boolean;
 }
 
 /** שולח את מה שנותר לקמפיין אחד, עד סיום או עד תום תקציב הזמן */
@@ -113,8 +145,21 @@ async function sendCampaign(
       where: { id: campaign.id },
       data: { status: "CANCELLED" },
     });
-    return { sent: 0, failed: 0, completed: false };
+    return { sent: 0, failed: 0, completed: false, returnedToDraft: false };
   }
+
+  // תבנית חייבת להיות מאושרת (Meta) ברגע השליחה — אחרת הקמפיין חוזר לטיוטה (בלי שליחה חופשית)
+  const dbTemplate = await getTemplateByName(campaign.template.name);
+  const resolution = resolveApprovedMarketingTemplate(dbTemplate, campaign);
+  if (!resolution.ok) {
+    console.warn(`[campaigns] קמפיין ${campaign.id}: ${resolution.error} — הקמפיין הוחזר לטיוטה`);
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: { status: "DRAFT", scheduledAt: null, sentAt: null },
+    });
+    return { sent: 0, failed: 0, completed: false, returnedToDraft: true };
+  }
+  const template = resolution.template;
 
   const { eligible } = await getSegmentRecipients(campaign.segmentId);
 
@@ -130,7 +175,6 @@ async function sendCampaign(
   const doneIds = new Set(alreadyMessaged.map((m) => m.clientId));
   const pending = eligible.filter((c) => !doneIds.has(c.id));
 
-  const placeholders = extractPlaceholders(campaign.template.body);
   let sent = 0;
   let failed = 0;
   let stoppedEarly = false;
@@ -141,10 +185,11 @@ async function sendCampaign(
       break;
     }
     const batch = pending.slice(i, i + BATCH_SIZE);
+    // הסכמה חוזרת ברגע השליחה: מי שהסיר הסכמה / אורכב מאז חישוב הנמענים — לא מקבל
+    const consented = await loadConsentedClientIds(batch.map((r) => r.id));
+    const sendable = batch.filter((r) => consented.has(r.id));
     const outcomes = await Promise.all(
-      batch.map((recipient) =>
-        sendToRecipient(campaign.id, campaign.template!, placeholders, recipient)
-      )
+      sendable.map((recipient) => sendToRecipient(campaign.id, template, campaign, recipient))
     );
     for (const outcome of outcomes) {
       if (outcome) sent += 1;
@@ -184,30 +229,42 @@ async function sendCampaign(
     },
   });
 
-  return { sent, failed, completed };
+  return { sent, failed, completed, returnedToDraft: false };
 }
 
-/** יוצר Message לנמען ושולח את התבנית. מחזיר true בהצלחה, false בכישלון. */
+/**
+ * מחזיר את מזהי הלקוחות שעדיין מסכימים לדיוור שיווקי ברגע הקריאה
+ * (לא מאורכבים, marketingConsentChannel !== none). מזהה שנמחק מהמסד מוחרג גם הוא.
+ */
+async function loadConsentedClientIds(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await prisma.client.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, status: true, marketingConsentChannel: true },
+  });
+  return new Set(
+    rows
+      .filter((row) => row.status !== "archived" && row.marketingConsentChannel !== "none")
+      .map((row) => row.id)
+  );
+}
+
+/** יוצר Message לנמען ושולח את תבנית השיווק המאושרת. מחזיר true בהצלחה, false בכישלון. */
 async function sendToRecipient(
   campaignId: string,
-  template: { name: string; body: string },
-  placeholders: string[],
+  template: ResolvedMarketingTemplate,
+  offer: CampaignOffer,
   recipient: CampaignRecipient
 ): Promise<boolean> {
-  // ערכים אמיתיים בלבד לנמען: {name} = שם מלא, {date} = היום; שאר המשתנים ריקים
-  // (לא מוצגים ערכי דוגמה ללקוחות אמיתיים)
-  const fullName = `${recipient.firstName} ${recipient.lastName}`.trim();
-  const variables: Record<string, string> = {};
-  for (const key of new Set(["name", ...placeholders])) {
-    variables[key] = key === "name" ? fullName : key === "date" ? formatTodayIsrael() : "";
-  }
+  // ערכים אמיתיים בלבד: firstName (או "לקוחה יקרה" כשחסר), offerText, offerLink
+  const values = buildCampaignValues(recipient.firstName, offer);
 
   const message = await prisma.message.create({
     data: {
       clientId: recipient.id,
       channel: "whatsapp",
-      templateId: template.name,
-      content: { ...variables, composedBody: renderTemplateBody(template.body, variables) },
+      templateId: template.contentSid,
+      content: { ...values },
       direction: "outbound",
       status: "PENDING",
       sourceType: "campaign",
@@ -216,11 +273,11 @@ async function sendToRecipient(
   });
 
   try {
-    await whatsappService.sendTemplate({
+    await sendMarketingTemplate({
       to: recipient.phone,
-      templateName: template.name,
-      variables,
       messageId: message.id,
+      template,
+      values,
     });
     return true;
   } catch {

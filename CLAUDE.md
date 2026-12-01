@@ -1,5 +1,7 @@
 # CLAUDE.md — Project Context & Workflow
 
+> **Start of every session: read [docs/STATUS.md](docs/STATUS.md)** — current state, what is pending, and which steps need the owner's explicit approval. Update it at the end of any significant session.
+
 ## Project
 
 **MAJIDA Beauté Center** — a CRM/management system for a beauty clinic. Full requirements are in [docs/SRS.md](docs/SRS.md). Key points to keep in mind on every task:

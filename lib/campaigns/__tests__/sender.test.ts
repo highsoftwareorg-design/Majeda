@@ -26,6 +26,8 @@ const {
   mockMessageCount,
   mockWhatsappSendTemplate,
   mockGetSegmentRecipients,
+  mockClientFindMany,
+  mockGetTemplateByName,
 } = vi.hoisted(() => ({
   mockCampaignFindMany: vi.fn(),
   mockCampaignUpdateMany: vi.fn(),
@@ -36,6 +38,16 @@ const {
   mockMessageCount: vi.fn(),
   mockWhatsappSendTemplate: vi.fn(),
   mockGetSegmentRecipients: vi.fn(),
+  // 14.7: הסכמה חוזרת ברגע השליחה — ברירת מחדל: כל הלקוחות מסכימים
+  mockClientFindMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+    where.id.in.map((id) => ({ id, status: "active", marketingConsentChannel: "whatsapp" }))
+  ),
+  // 14.7: תבנית שיווק מאושרת (APPROVED + contentSid) — ברירת מחדל לכל הבדיקות
+  mockGetTemplateByName: vi.fn(async () => ({
+    name: "promo_general",
+    approvalStatus: "APPROVED",
+    contentSid: "HX_test_promo",
+  })),
 }));
 
 vi.mock("@/lib/db/prisma", () => ({
@@ -51,7 +63,22 @@ vi.mock("@/lib/db/prisma", () => ({
       update: mockMessageUpdate,
       count: mockMessageCount,
     },
+    client: {
+      findMany: mockClientFindMany,
+    },
   },
+}));
+
+// 14.7: שעות שקט — מחוץ למחזור הבדיקה (הבדיקות הרגילות לא תלויות בשעה הנוכחית)
+vi.mock("@/lib/whatsapp/quiet-hours", () => ({
+  isQuietHour: () => false,
+  isShabbat: () => false,
+  nextAllowedSendTime: () => new Date(),
+}));
+
+vi.mock("@/lib/whatsapp/template-lookup", () => ({
+  getTemplateByName: mockGetTemplateByName,
+  getTemplateById: vi.fn(async () => null),
 }));
 
 vi.mock("@/lib/whatsapp/index", () => ({
@@ -86,7 +113,9 @@ function makeRecipient(id: string) {
 const CAMPAIGN = {
   id: "campaign-1",
   segmentId: "seg-1",
-  template: { name: "test_template", body: "שלום {name}!" },
+  offerText: "10% הנחה על טיפולי פנים",
+  offerLink: null,
+  template: { name: "promo_general" },
 };
 
 // ---------------------------------------------------------------------------

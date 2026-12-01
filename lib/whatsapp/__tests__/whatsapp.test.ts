@@ -18,7 +18,7 @@
  * הרצה: `npx vitest run lib/whatsapp`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // --- מוקים (חייבים להיות לפני ה-imports) ---
 
@@ -50,7 +50,7 @@ vi.mock("twilio", () => {
 // --- Imports אחרי המוקים ---
 
 import { MockWhatsAppService } from "@/lib/whatsapp/mock";
-import { TwilioWhatsAppService } from "@/lib/whatsapp/twilio";
+import { TwilioWhatsAppService, buildContentVariables, ContentVariablesError } from "@/lib/whatsapp/twilio";
 
 // --- בדיקות MockWhatsAppService ---
 
@@ -185,6 +185,32 @@ describe("TwilioWhatsAppService", () => {
       });
     });
 
+    it("מחזיר inbound_message עם buttonPayload כאשר נלחץ כפתור Quick Reply (ללא Body)", () => {
+      const service = new TwilioWhatsAppService();
+      const result = service.parseWebhookEvent(
+        { ButtonPayload: "appt_confirm", ButtonText: "מאשרת", From: "whatsapp:+972501234567", DateSent: "2025-01-01" },
+        "valid-sig"
+      );
+
+      expect(result).toMatchObject({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: "מאשרת",
+        buttonPayload: "appt_confirm",
+      });
+    });
+
+    it("מחזיר buttonPayload=undefined לטקסט חופשי רגיל", () => {
+      const service = new TwilioWhatsAppService();
+      const result = service.parseWebhookEvent(
+        { Body: "מאשרת", From: "whatsapp:+972501234567" },
+        "valid-sig"
+      );
+
+      expect(result?.buttonPayload).toBeUndefined();
+      expect(result?.body).toBe("מאשרת");
+    });
+
     it("מחזיר null כאשר אימות החתימה נכשל", () => {
       // הגדר את המוק להחזיר false לאימות חתימה עבור קריאה אחת
       mockValidateRequest.mockReturnValueOnce(false);
@@ -257,5 +283,265 @@ describe("whatsappService (בחירת מימוש לפי WHATSAPP_MODE)", () => {
     expect(whatsappService).toBeInstanceOf(TwilioCls);
 
     delete process.env.WHATSAPP_MODE;
+  });
+});
+
+// --- Task 14.4: ממשק השליחה — contentSid / contentVariables / freeTextBody ---
+
+const TWILIO_ENV_KEYS = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM"] as const;
+
+/** מחזיר את הנתונים של קריאת ה-update האחרונה ל-Message (לבדיקת הסטטוס הסופי). */
+function lastMessageUpdateData(): Record<string, unknown> {
+  const calls = mockPrismaMessageUpdate.mock.calls;
+  return (calls[calls.length - 1][0] as { data: Record<string, unknown> }).data;
+}
+
+describe("TwilioWhatsAppService — Content API (14.4)", () => {
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrismaMessageUpdate.mockResolvedValue({ id: "msg-c" });
+    mockTwilioCreate.mockResolvedValue({ sid: "SM_CONTENT_1" });
+    for (const key of TWILIO_ENV_KEYS) savedEnv[key] = process.env[key];
+    process.env.TWILIO_ACCOUNT_SID = "AC_test_sid";
+    process.env.TWILIO_AUTH_TOKEN = "test_token";
+    process.env.TWILIO_WHATSAPP_FROM = "whatsapp:+14155238886";
+  });
+
+  afterEach(() => {
+    for (const key of TWILIO_ENV_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  it("(1) עם contentSid — messages.create נקרא עם contentSid ו-contentVariables כ-JSON string, ללא body", async () => {
+    const service = new TwilioWhatsAppService();
+    const result = await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "appointment_reminder_24h",
+      variables: { firstName: "דנה" },
+      messageId: "msg-c",
+      contentSid: "HX1234567890abcdef",
+      contentVariables: { "1": "דנה", "2": "פילינג כימי" },
+    });
+
+    expect(mockTwilioCreate).toHaveBeenCalledTimes(1);
+    const arg = mockTwilioCreate.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg).toMatchObject({
+      contentSid: "HX1234567890abcdef",
+      contentVariables: JSON.stringify({ "1": "דנה", "2": "פילינג כימי" }),
+    });
+    expect(typeof arg.contentVariables).toBe("string");
+    expect(arg).not.toHaveProperty("body");
+    expect(result.externalId).toBe("SM_CONTENT_1");
+  });
+
+  it("(2) ללא contentSid — התנהגות קיימת: body בלבד, ללא contentSid/contentVariables", async () => {
+    const service = new TwilioWhatsAppService();
+    await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "follow_up_{treatment}",
+      variables: { treatment: "פנים" },
+      messageId: "msg-c",
+    });
+
+    const arg = mockTwilioCreate.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg.body).toBe("follow_up_פנים");
+    expect(arg).not.toHaveProperty("contentSid");
+    expect(arg).not.toHaveProperty("contentVariables");
+    expect(arg.from).toBe("whatsapp:+14155238886");
+    expect(arg.to).toBe("whatsapp:+972501234567");
+  });
+
+  it("freeTextBody ללא contentSid — נשלח כ-body במקום הרכבת שם התבנית", async () => {
+    const service = new TwilioWhatsAppService();
+    await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "ignored",
+      variables: {},
+      messageId: "msg-c",
+      freeTextBody: "שלום, מחכות לך",
+    });
+
+    const arg = mockTwilioCreate.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg.body).toBe("שלום, מחכות לך");
+  });
+
+  it("ערכי contentVariables עוברים ניקוי (\\n, \\t, 4+ רווחים) לפני השליחה", async () => {
+    const service = new TwilioWhatsAppService();
+    await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "t",
+      variables: {},
+      messageId: "msg-c",
+      contentSid: "HX_CLEAN",
+      contentVariables: { "1": "  שלום\nלך\tכאן      חברה  " },
+    });
+
+    const arg = mockTwilioCreate.mock.calls[0][0] as { contentVariables: string };
+    expect(JSON.parse(arg.contentVariables)).toEqual({ "1": "שלום לך כאן חברה" });
+  });
+
+  it("(3) buildContentVariables ממפה ל-\"1\"..\"n\" ו-JSON שלו לעולם לא מכיל undefined/null", () => {
+    const result = buildContentVariables(["firstName", "treatment"], {
+      firstName: "דנה",
+      treatment: "פילינג",
+      unused: "x",
+    });
+
+    expect(result).toEqual({ "1": "דנה", "2": "פילינג" });
+    const json = JSON.stringify(result);
+    expect(json).not.toContain("undefined");
+    expect(json).not.toContain("null");
+  });
+
+  it("(3) buildContentVariables זורקת על undefined, null, מחרוזת ריקה וכן רווחים בלבד", () => {
+    const map = ["firstName", "treatment"] as const;
+
+    expect(() => buildContentVariables(map, { treatment: "פילינג" })).toThrow(ContentVariablesError);
+    expect(() => buildContentVariables(map, { firstName: null, treatment: "פילינג" })).toThrow(
+      ContentVariablesError
+    );
+    expect(() => buildContentVariables(map, { firstName: "", treatment: "פילינג" })).toThrow(
+      ContentVariablesError
+    );
+    expect(() => buildContentVariables(map, { firstName: "דנה", treatment: "   \n\t  " })).toThrow(
+      ContentVariablesError
+    );
+  });
+
+  it("(3) buildContentVariables — הודעת השגיאה מציינת את שם המשתנה ולא את הערך", () => {
+    expect.assertions(2);
+    try {
+      buildContentVariables(["firstName"], { firstName: "" });
+    } catch (err) {
+      expect(err).toBeInstanceOf(ContentVariablesError);
+      expect((err as Error).message).toContain("firstName");
+    }
+  });
+
+  it("(3) sendTemplate עם ערך ריק ב-contentVariables — לא קורא ל-Twilio, Message = FAILED עם errorMessage", async () => {
+    const service = new TwilioWhatsAppService();
+    await expect(
+      service.sendTemplate({
+        to: "+972501234567",
+        templateName: "t",
+        variables: {},
+        messageId: "msg-c",
+        contentSid: "HX_EMPTY",
+        contentVariables: { "1": "" },
+      })
+    ).rejects.toBeInstanceOf(ContentVariablesError);
+
+    expect(mockTwilioCreate).not.toHaveBeenCalled();
+    const data = lastMessageUpdateData();
+    expect(data.status).toBe("FAILED");
+    expect(typeof data.errorMessage).toBe("string");
+  });
+
+  it("(4) שגיאת Twilio 63016 → Message=FAILED עם errorCode 63016 והודעה בעברית", async () => {
+    mockTwilioCreate.mockRejectedValueOnce(Object.assign(new Error("outside window"), { code: 63016 }));
+
+    const service = new TwilioWhatsAppService();
+    await expect(
+      service.sendTemplate({
+        to: "+972501234567",
+        templateName: "t",
+        variables: {},
+        messageId: "msg-c",
+        contentSid: "HX_1",
+        contentVariables: { "1": "דנה" },
+      })
+    ).rejects.toThrow();
+
+    expect(lastMessageUpdateData()).toMatchObject({
+      status: "FAILED",
+      errorCode: "63016",
+      errorMessage: "מחוץ לחלון 24 שעות — נדרשת תבנית מאושרת",
+    });
+  });
+
+  it("(4) שגיאת Twilio 21656 → Message=FAILED עם errorCode 21656 והודעה בעברית", async () => {
+    mockTwilioCreate.mockRejectedValueOnce(Object.assign(new Error("bad vars"), { code: 21656 }));
+
+    const service = new TwilioWhatsAppService();
+    await expect(
+      service.sendTemplate({
+        to: "+972501234567",
+        templateName: "t",
+        variables: {},
+        messageId: "msg-c",
+        contentSid: "HX_2",
+        contentVariables: { "1": "דנה" },
+      })
+    ).rejects.toThrow();
+
+    expect(lastMessageUpdateData()).toMatchObject({
+      status: "FAILED",
+      errorCode: "21656",
+      errorMessage: "משתני תבנית לא תקינים",
+    });
+  });
+
+  it("(4) שגיאת Twilio אחרת — נשמר קוד בלבד, בלי הודעה גולמית שעלולה להכיל מספר טלפון", async () => {
+    mockTwilioCreate.mockRejectedValueOnce(
+      Object.assign(new Error("To number +972501234567 is invalid"), { code: 21211 })
+    );
+
+    const service = new TwilioWhatsAppService();
+    await expect(
+      service.sendTemplate({ to: "+972501234567", templateName: "t", variables: {}, messageId: "msg-c" })
+    ).rejects.toThrow();
+
+    const data = lastMessageUpdateData();
+    expect(data.status).toBe("FAILED");
+    expect(data.errorCode).toBe("21211");
+    expect(String(data.errorMessage)).not.toContain("+972");
+  });
+
+  it("(5) mock mode שומר contentSid / contentVariables / composedBody ב-Message.content", async () => {
+    const mock = new MockWhatsAppService();
+    await mock.sendTemplate({
+      to: "+972501234567",
+      templateName: "appointment_reminder_3h",
+      variables: {},
+      messageId: "msg-m",
+      contentSid: "HX_MOCK",
+      contentVariables: { "1": "דנה", "2": "10:30" },
+      freeTextBody: "שלום דנה, התור בשעה 10:30",
+    });
+
+    expect(mockPrismaMessageUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "MOCK",
+          content: expect.objectContaining({
+            contentSid: "HX_MOCK",
+            contentVariables: { "1": "דנה", "2": "10:30" },
+            composedBody: "שלום דנה, התור בשעה 10:30",
+          }),
+        }),
+      })
+    );
+  });
+
+  it("(5) mock mode ללא freeTextBody — composedBody מורכב מהמשתנים (התנהגות קיימת)", async () => {
+    const mock = new MockWhatsAppService();
+    await mock.sendTemplate({
+      to: "+972501234567",
+      templateName: "follow_up",
+      variables: { treatment: "פנים" },
+      messageId: "msg-m2",
+    });
+
+    expect(mockPrismaMessageUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          content: expect.objectContaining({ composedBody: "[תבנית: follow_up]" }),
+        }),
+      })
+    );
   });
 });

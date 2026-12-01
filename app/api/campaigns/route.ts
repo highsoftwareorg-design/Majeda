@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
 import { parseCampaignInput } from "@/lib/campaigns/validation";
+import { findOfferError } from "@/lib/campaigns/offer-check";
 
 /** GET /api/campaigns — רשימת קמפיינים */
 export async function GET() {
@@ -63,6 +64,11 @@ export async function POST(request: Request) {
     if (!template) {
       return NextResponse.json({ error: "התבנית שנבחרה לא נמצאה" }, { status: 400 });
     }
+    // נוסח הצעה חובה לתבנית שיווק עם contentSid (14.7)
+    const offerError = await findOfferError(data.templateId, data.offerText);
+    if (offerError) {
+      return NextResponse.json({ error: offerError }, { status: 400 });
+    }
   }
 
   try {
@@ -74,6 +80,8 @@ export async function POST(request: Request) {
         mediaUrl: data.mediaUrl ?? null,
         linkButtonUrl: data.linkButtonUrl ?? null,
         linkButtonText: data.linkButtonText ?? null,
+        offerText: data.offerText ?? null,
+        offerLink: data.offerLink ?? null,
         scheduledAt: data.scheduledAt ?? null,
         status: "DRAFT",
       },

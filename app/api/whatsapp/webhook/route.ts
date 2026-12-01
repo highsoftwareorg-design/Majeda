@@ -46,9 +46,29 @@ export async function GET(req: NextRequest) {
 // POST — קבלת אירועי WhatsApp (סטטוס + הודעות נכנסות)
 // ---------------------------------------------------------------------------
 
+/**
+ * קריאת גוף הבקשה לפי Content-Type (task 14.5).
+ * Twilio שולח `application/x-www-form-urlencoded` (שדות טופס: MessageSid, From, Body, ButtonPayload...)
+ * ולא JSON — קריאה ב-`req.json()` הייתה זורקת ולא מעבדת אף אירוע בפרודקשן.
+ * חתימת Twilio (`X-Twilio-Signature`) מחושבת על פרמטרי הטופס, לכן מחזירים אותם כ-record של מחרוזות.
+ * JSON נשאר נתמך (מסלול בדיקות/מוקים).
+ */
+async function readWebhookBody(req: NextRequest): Promise<unknown> {
+  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(await req.text());
+    const result: Record<string, string> = {};
+    params.forEach((value, key) => {
+      result[key] = value;
+    });
+    return result;
+  }
+  return req.json();
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await readWebhookBody(req);
     const signature = req.headers.get("x-twilio-signature") ?? "";
 
     // ניתוח האירוע — מחזיר null אם החתימה אינה תקינה (במצב mock — תמיד תקינה).
@@ -86,20 +106,37 @@ export async function POST(req: NextRequest) {
     // -----------------------------------------------------------------------
     // טיפול בהודעות נכנסות (FR-WA-06) — תשובות מהירות ובקשות הסרה
     // -----------------------------------------------------------------------
-    if (event.type === "inbound_message" && event.from && event.body) {
-      const lowerBody = event.body.toLowerCase().trim();
+    if (event.type === "inbound_message" && event.from && (event.body || event.buttonPayload)) {
+      const lowerBody = (event.body ?? "").toLowerCase().trim();
       const phone = event.from.replace("whatsapp:", "");
+      const client = await prisma.client.findFirst({ where: { phone } });
+
+      // שמירת ההודעה הנכנסת (task 14.5) — ללא תוכן (content=null) למזעור PII; מזהה לקוח/ה אם נמצא.
+      // משמשת לחישוב חלון שירות של 24 שעות (lib/whatsapp/session-window.ts).
+      await prisma.message.create({
+        data: {
+          clientId: client?.id ?? null,
+          channel: "whatsapp",
+          direction: "inbound",
+          status: "DELIVERED",
+        },
+      });
+
+      // זיהוי לפי ButtonPayload (לחיצה על כפתור תבנית) או לפי טקסט חופשי (שמות כפתורים ישנים/נייטרליים נשמרו).
+      const isConfirm =
+        event.buttonPayload === "appt_confirm" ||
+        ["מאשר", "מאשרת", "מאשר/ת", "confirmed", "כן"].includes(lowerBody);
+      const isChangeRequest =
+        event.buttonPayload === "appt_change" ||
+        ["צריכה לשנות", "צריך לשנות", "צריך/ה לשנות", "שינוי"].includes(lowerBody);
+      const isOptOut =
+        event.buttonPayload === "promo_optout" ||
+        ["stop", "הסר", "הסרה", "הסירי"].includes(lowerBody);
 
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      // תשובה מהירה "מאשר/ת" — אישור תור + AppointmentStatusHistory
+      // תשובה מהירה "מאשרת" — אישור תור + AppointmentStatusHistory
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      if (
-        lowerBody === "מאשר" ||
-        lowerBody === "מאשרת" ||
-        lowerBody === "confirmed" ||
-        lowerBody === "כן"
-      ) {
-        const client = await prisma.client.findFirst({ where: { phone } });
+      if (isConfirm) {
         if (client) {
           const appointment = await prisma.appointment.findFirst({
             where: {
@@ -129,14 +166,9 @@ export async function POST(req: NextRequest) {
       }
 
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      // תשובה מהירה "צריך/ה לשנות" — סימון בהערות התור
+      // תשובה מהירה "צריכה לשנות" — סימון בהערות התור
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      if (
-        lowerBody === "צריך לשנות" ||
-        lowerBody === "צריכה לשנות" ||
-        lowerBody === "שינוי"
-      ) {
-        const client = await prisma.client.findFirst({ where: { phone } });
+      if (isChangeRequest) {
         if (client) {
           const appointment = await prisma.appointment.findFirst({
             where: {
@@ -158,13 +190,9 @@ export async function POST(req: NextRequest) {
       }
 
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      // בקשת הסרה מרשימת תפוצה — STOP / הסר / הסירי (FR-WA-06, SRS §11.3)
+      // בקשת הסרה מרשימת תפוצה — STOP / הסר / הסרה / הסירי (FR-WA-06, SRS §11.3)
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      if (
-        lowerBody === "stop" ||
-        lowerBody === "הסר" ||
-        lowerBody === "הסירי"
-      ) {
+      if (isOptOut) {
         // עדכון הסכמת הדיוור ל-none — תיעוד מתי ואיך בוטלה ההסכמה (SRS §11.3)
         await prisma.client.updateMany({
           where: { phone },

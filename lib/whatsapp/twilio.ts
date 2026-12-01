@@ -1,12 +1,16 @@
 /**
  * lib/whatsapp/twilio.ts
  * Task 6.1 — מימוש Twilio של שירות WhatsApp.
+ * Task 14.4 — שליחה דרך Content API (contentSid + contentVariables) ומיפוי שגיאות.
  *
  * משתמש בחבילת `twilio` לשליחת הודעות ואימות webhook.
  * משתני סביבה נדרשים:
  *   TWILIO_ACCOUNT_SID   — Account SID מ-Twilio Console
  *   TWILIO_AUTH_TOKEN    — Auth Token מ-Twilio Console
  *   TWILIO_WHATSAPP_FROM — מספר השולח (לדוגמה: whatsapp:+14155238886)
+ *
+ * פרטיות: אין לוגים של `to`, ערכי משתנים או err.message גולמי של Twilio (עלול להכיל מספר טלפון).
+ * שגיאות Twilio נשמרות ב-Message כקוד בלבד (או הודעה קצרה מוגדרת מראש).
  */
 
 import twilio from "twilio";
@@ -16,6 +20,84 @@ import type {
   WebhookEvent,
   WhatsAppService,
 } from "./types";
+
+/** שגיאת ערכי משתנים לתבנית (לפני הקריאה ל-Twilio). ההודעה לא מכילה ערכים. */
+export class ContentVariablesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ContentVariablesError";
+  }
+}
+
+/** הודעות קצרות בעברית לשגיאות Twilio מוכרות (נשמרות ב-Message.errorMessage). */
+const TWILIO_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  "63016": "מחוץ לחלון 24 שעות — נדרשת תבנית מאושרת",
+  "21656": "משתני תבנית לא תקינים",
+};
+
+/**
+ * מנקה ערך משתנה לתבנית: מחליף `\n` ו-`\t` ברווח, מכווץ 4+ רווחים לרווח אחד ומסיר רווחי קצה.
+ * (Twilio דוחה ערכי תבנית עם ירידות שורה/טאב או 4+ רווחים — שגיאה 21656.)
+ */
+export function sanitizeContentValue(value: string): string {
+  return value
+    .replace(/[\r\n\t]/g, " ")
+    .replace(/ {4,}/g, " ")
+    .trim();
+}
+
+function cleanContentValue(key: string, raw: unknown): string {
+  if (raw === undefined || raw === null || typeof raw !== "string") {
+    throw new ContentVariablesError(`[TwilioWhatsApp] ערך חסר למשתנה התבנית: ${key}`);
+  }
+  const cleaned = sanitizeContentValue(raw);
+  if (cleaned === "") {
+    throw new ContentVariablesError(`[TwilioWhatsApp] ערך ריק למשתנה התבנית: ${key}`);
+  }
+  return cleaned;
+}
+
+/**
+ * פונקציה טהורה: ממפה ערכים סמנטיים למשתני Content API במפתחות "1".."n".
+ * `variableMap[i]` הוא המפתח הסמנטי של `{{i+1}}` (ראו template-definitions.ts).
+ * זורקת שגיאה לפני כל קריאה ל-Twilio אם ערך חסר, `null`, `undefined` או ריק (לאחר ניקוי).
+ */
+export function buildContentVariables(
+  variableMap: readonly string[],
+  values: Record<string, string | null | undefined>
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  variableMap.forEach((key, index) => {
+    result[String(index + 1)] = cleanContentValue(key, values[key]);
+  });
+  return result;
+}
+
+/** מנקה ומאמת מפתחות "1".."n" שכבר נבנו (לפני JSON.stringify). */
+function sanitizeContentVariables(vars: Record<string, string>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(vars)) {
+    result[key] = cleanContentValue(key, raw);
+  }
+  return result;
+}
+
+/** ממפה שגיאה לשדות Message (errorCode/errorMessage) בלי לחשוף PII. */
+function mapSendError(err: unknown): { errorCode?: string; errorMessage: string } {
+  if (err instanceof ContentVariablesError) {
+    return { errorMessage: err.message };
+  }
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === undefined || code === null || code === "") {
+    return { errorMessage: "שגיאה בלתי צפויה בשליחת ההודעה" };
+  }
+  const codeStr = String(code);
+  const known = TWILIO_ERROR_MESSAGES[codeStr];
+  return {
+    errorCode: codeStr,
+    errorMessage: known ?? `שגיאת Twilio (קוד ${codeStr})`,
+  };
+}
 
 function getTwilioClient() {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
@@ -30,7 +112,8 @@ function getTwilioClient() {
 
 export class TwilioWhatsAppService implements WhatsAppService {
   async sendTemplate(params: SendTemplateParams): Promise<{ externalId: string }> {
-    const { to, templateName, variables, messageId } = params;
+    const { to, templateName, variables, messageId, contentSid, contentVariables, freeTextBody } =
+      params;
 
     const from = process.env.TWILIO_WHATSAPP_FROM;
     if (!from) {
@@ -39,12 +122,15 @@ export class TwilioWhatsAppService implements WhatsAppService {
       );
     }
 
-    // בנה גוף הודעה על ידי החלפת משתנים בתוך שם התבנית
-    // (Twilio Content API — שימוש ב-contentSid בגרסאות עתידיות)
-    const body = Object.entries(variables).reduce(
-      (acc, [key, value]) => acc.replace(new RegExp(`\\{${key}\\}`, "g"), value),
+    const fromAddress = from.startsWith("whatsapp:") ? from : `whatsapp:${from}`;
+    const toAddress = to.startsWith("whatsapp:") ? to : `whatsapp:${to}`;
+
+    // מסלול ללא contentSid (התנהגות קיימת): גוף טקסט חופשי או החלפת משתנים בתוך שם התבנית
+    const legacyBody = Object.entries(variables).reduce(
+      (acc, [key, value]) => acc.replace(new RegExp(`\{${key}\}`, "g"), value),
       templateName
     );
+    const body = freeTextBody ?? legacyBody;
 
     const client = getTwilioClient();
 
@@ -59,24 +145,27 @@ export class TwilioWhatsAppService implements WhatsAppService {
         data: { status: "SENDING" },
       });
 
-      const msg = await client.messages.create({
-        from: from.startsWith("whatsapp:") ? from : `whatsapp:${from}`,
-        to: to.startsWith("whatsapp:") ? to : `whatsapp:${to}`,
-        body,
-      });
+      // מסלול Content API: ללא `body` — התוכן נקבע לפי ה-Content Template
+      const msg = contentSid
+        ? await client.messages.create({
+            from: fromAddress,
+            to: toAddress,
+            contentSid,
+            contentVariables: JSON.stringify(sanitizeContentVariables(contentVariables ?? {})),
+          })
+        : await client.messages.create({
+            from: fromAddress,
+            to: toAddress,
+            body,
+          });
 
       externalId = msg.sid;
       status = "SENT";
     } catch (err) {
       status = "FAILED";
-      if (err instanceof Error) {
-        errorMessage = err.message;
-        // Twilio errors expose a `code` property
-        const twilioErr = err as Error & { code?: number };
-        if (twilioErr.code !== undefined) {
-          errorCode = String(twilioErr.code);
-        }
-      }
+      const mapped = mapSendError(err);
+      errorCode = mapped.errorCode;
+      errorMessage = mapped.errorMessage;
       throw err;
     } finally {
       await prisma.message.update({
@@ -123,12 +212,13 @@ export class TwilioWhatsAppService implements WhatsAppService {
       };
     }
 
-    // הודעה נכנסת (Inbound)
-    if (params.Body && params.From) {
+    // הודעה נכנסת (Inbound) — טקסט חופשי, או לחיצה על כפתור Quick Reply (ButtonPayload)
+    if (params.From && (params.Body || params.ButtonPayload)) {
       return {
         type: "inbound_message",
         from: params.From,
-        body: params.Body,
+        body: params.Body || params.ButtonText || undefined,
+        buttonPayload: params.ButtonPayload || undefined,
         timestamp: params.DateSent,
       };
     }
