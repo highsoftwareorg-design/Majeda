@@ -32,6 +32,10 @@ const { mockAuth, mockLib, mockPrisma } = vi.hoisted(() => {
 });
 
 vi.mock("next/server", () => ({
+  // `after()` של Next — בבדיקה מריץ את ה-callback מיד (task 17.5)
+  after: (fn: () => unknown) => {
+    void fn();
+  },
   NextResponse: {
     json: (body: unknown, init?: { status?: number }) => ({
       status: init?.status ?? 200,

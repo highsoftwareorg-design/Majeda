@@ -7,7 +7,7 @@
  * הערה (פרטיות — §11): אין להדפיס ללוג פרטי PII של לקוח (שם/טלפון).
  */
 
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { auth } from "@/lib/auth/auth";
 import {
   getAppointmentsByDateRange,
@@ -197,8 +197,15 @@ export async function POST(request: Request) {
       notes,
     });
 
-    // שליחת הודעת אישור WhatsApp — אסינכרונית, לא חוסמת את התגובה (FR-WA-01)
-    sendAppointmentConfirmation(appointment.id).catch(console.error);
+    // שליחת הודעת אישור WhatsApp — רצה אחרי שליחת התגובה דרך after() (לא חוסמת, FR-WA-01; task 17.5).
+    // בלי לוג של שגיאה גולמית (עלולה להכיל טלפון).
+    after(async () => {
+      try {
+        await sendAppointmentConfirmation(appointment.id);
+      } catch {
+        console.error("[appointments] שליחת אישור נכשלה (ללא PII)");
+      }
+    });
 
     return NextResponse.json({ appointment }, { status: 201 });
   } catch (err) {

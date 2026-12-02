@@ -11,6 +11,7 @@
  *      - תבנית שיווקית (MARKETING) ללקוח/ה ללא הסכמה לדיוור → לא נשלחת.
  *      - שליחה דרך sendTemplatedMessage (14.6): ללא תבנית מאושרת ומחוץ לחלון → FAILED, והמעקב נשאר PENDING
  *        לניסיון במחזור הבא (לא מסומן SENT).
+ *      - 17.7: אחרי 3 כשלונות (retry-cap.ts) לא נוצרת Message חדשה והמעקב נשאר PENDING (דילוג בלבד).
  *      - 16.7 (בדיקה מוקדמת): קיימת הודעה "חיה" (לא FAILED) למעקב → לא שולחים שוב; מקשרים את messageId
  *        להודעה הקיימת ומסמנים את חלק הלקוח/ה כהושלם.
  *      - 16.7 (אימות לאחר היצירה): נוצרת Message PENDING ואז נטענת ההודעה החיה הראשונה לפי (createdAt, id).
@@ -29,6 +30,9 @@
  *     הקבוצה לפני שריצה B יצרה שורה שחותמה זמן קודם לשורה של A (חלון של מילישניות), שתי הריצות יכולות
  *     לשלוח. מיגרציה של unique חלקי היא הפתרון המלא (החלטת בעלים).
  *   - שליחה שנכשלה (FAILED) אינה חוסמת ניסיון חוזר — כמו קודם (14.6).
+ *   - 17.8 (mock, WHATSAPP_MODE !== "real"): הודעת MOCK נרשמת ביומן בלבד — לא נקבע messageId, לא מסומן SENT
+ *     (clientDone=false), ולא נבדקת תקרת FAILED. הבדיקה המוקדמת סופרת MOCK (שורה אחת לכל מעקב, בלי הצפה).
+ *     ב-real מתעלמים מ-MOCK (מעבר mock→real לא נחסם).
  *
  * פרטיות: אין לוגים של טלפון, שמות או תוכן הודעות.
  */
@@ -37,6 +41,8 @@ import { prisma } from '@/lib/db/prisma';
 import { isQuietHour, isShabbat } from '@/lib/whatsapp/quiet-hours';
 import { sendTemplatedMessage } from '@/lib/whatsapp/send-with-template';
 import { clientNameOrFallback, stripLeadingTreatmentWord } from '@/lib/whatsapp/template-values';
+import { hasReachedFailedCap, logCapSkips } from '@/lib/whatsapp/retry-cap';
+import { isRealMode } from '@/lib/whatsapp/mode';
 
 /** תבנית ברירת המחדל לתזכורת מעקב אחרי טיפול (UTILITY). */
 const DEFAULT_FOLLOWUP_TEMPLATE = 'post_treatment_followup';
@@ -48,6 +54,8 @@ export interface ProcessFollowUpsResult {
   sentToClient: number;
   adminTasksCreated: number;
   skipped: number;
+  /** 17.8: מספר הודעות שנרשמו ביומן MOCK (במצב mock בלבד; sentToClient=0). */
+  mocked: number;
 }
 
 /**
@@ -55,12 +63,14 @@ export interface ProcessFollowUpsResult {
  * משמשת גם לבדיקה המוקדמת (קיימת הודעה?) וגם להכרעת המירוץ אחרי היצירה.
  */
 async function findLiveFollowUpMessage(followUpId: string): Promise<{ id: string } | null> {
+  // 17.8: ב-real מתעלמים גם מ-MOCK (הודעת יומן ישנה לא תחסום שליחה אמיתית)
+  const excluded = isRealMode() ? ['FAILED', 'MOCK'] : ['FAILED'];
   return prisma.message.findFirst({
     where: {
       sourceType: 'follow_up',
       sourceId: followUpId,
       direction: 'outbound',
-      status: { not: 'FAILED' },
+      status: { notIn: excluded },
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true },
@@ -110,6 +120,9 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
   let sentToClient = 0;
   let adminTasksCreated = 0;
   let skipped = 0;
+  let capSkipped = 0;
+  let mocked = 0;
+  const mock = !isRealMode();
 
   for (const followUp of pendingFollowUps) {
     const { client, rule } = followUp;
@@ -136,12 +149,15 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
         // 16.7 — בדיקה מוקדמת: כבר קיימת הודעה חיה למעקב (ריצה קודמת או מקבילה) → לא שולחים שוב
         const existing = await findLiveFollowUpMessage(followUp.id);
         if (existing) {
-          await prisma.followUp.update({
-            where: { id: followUp.id },
-            data: { messageId: existing.id },
-          });
+          // 17.8 (mock): לא מקשרים messageId ולא מסמנים הושלם — המעקב נשאר PENDING ביומן בלבד
+          if (!mock) {
+            await prisma.followUp.update({
+              where: { id: followUp.id },
+              data: { messageId: existing.id },
+            });
+          }
           skipped++;
-          clientDone = true;
+          clientDone = !mock;
         } else {
           const templateName = rule.clientTemplateId ?? DEFAULT_FOLLOWUP_TEMPLATE;
           const template = await prisma.whatsAppTemplate.findUnique({
@@ -155,6 +171,11 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
             skipped++;
             clientDone = rule.recipientType === 'both';
           } else if (isQuietHour(now) || isShabbat(now)) {
+            skipped++;
+            clientDone = false;
+          } else if (!mock && (await hasReachedFailedCap({ sourceType: 'follow_up', sourceId: followUp.id }))) {
+            // 17.7: תקרת 3 כשלונות — בלי Message חדש; המעקב נשאר PENDING (ללא שורות נוספות)
+            capSkipped++;
             skipped++;
             clientDone = false;
           } else {
@@ -197,7 +218,12 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
                   clientId: client.id,
                 });
 
-                if (result.ok) {
+                if (mock) {
+                  // 17.8 (mock): שורת יומן MOCK בלבד — בלי messageId ובלי SENT (המעקב נשאר PENDING)
+                  if (result.ok) mocked++;
+                  else skipped++;
+                  clientDone = false;
+                } else if (result.ok) {
                   await prisma.followUp.update({
                     where: { id: followUp.id },
                     data: { messageId: message.id },
@@ -261,5 +287,6 @@ export async function processFollowUps(): Promise<ProcessFollowUpsResult> {
     }
   }
 
-  return { sentToClient, adminTasksCreated, skipped };
+  logCapSkips(capSkipped);
+  return { sentToClient, adminTasksCreated, skipped, mocked };
 }

@@ -8,6 +8,7 @@
 /**
  * app/api/whatsapp/webhook/route.ts
  * Task 6.6 — Webhook לקבלת עדכוני סטטוס ותשובות מהירות מ-WhatsApp (FR-WA-03, FR-WA-06).
+ * Task 17.3 — תור עתידי קרוב ביותר, נרמול טקסט הסרה/אישור, עדכוני סטטוס מונוטוניים וקוד שגיאה.
  *
  * GET  — אימות ה-webhook (Meta/Twilio verification challenge).
  * POST — קבלת אירועי WhatsApp: עדכוני סטטוס מסירה/קריאה ותשובות מהירות מלקוחות.
@@ -21,6 +22,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { whatsappService } from "@/lib/whatsapp/index";
+import { describeTwilioError } from "@/lib/whatsapp/twilio";
+import {
+  isChangeRequestText,
+  isConfirmText,
+  isOptOutText,
+} from "@/lib/whatsapp/inbound-text";
 import type { AppointmentStatus } from "@prisma/client";
 
 // Token לאימות ה-webhook (Meta hub.verify_token) — חייב להתאים לערך שהוגדר ב-Meta/Twilio.
@@ -40,6 +47,65 @@ export async function GET(req: NextRequest) {
     return new NextResponse(challenge, { status: 200 });
   }
   return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+}
+
+// ---------------------------------------------------------------------------
+// סטטוסי הודעה (FR-WA-03) — מפה מפורשת ומונוטונית
+// ---------------------------------------------------------------------------
+
+/**
+ * מפת סטטוסי Twilio לסטטוסי Message. סטטוס שאינו במפה (queued, accepted, sending, scheduled, ...)
+ * מתעלמים בו — לא נשמר ערך שרירותי ב-DB.
+ */
+const TWILIO_STATUS_TO_MESSAGE_STATUS: ReadonlyMap<string, string> = new Map([
+  ["sent", "SENT"],
+  ["delivered", "DELIVERED"],
+  ["read", "READ"],
+  ["failed", "FAILED"],
+  ["undelivered", "FAILED"],
+]);
+
+/**
+ * סטטוסים קודמים מותרים לכל סטטוס חדש. העדכון מתבצע רק אם הרשומה נמצאת באחד מהם,
+ * כך שלעולם לא חוזרים אחורה ולא דורסים סטטוס מתקדם יותר (למשל DELIVERED/READ ב-FAILED).
+ * מצב MOCK אינו ברשימה ולכן אינו נדרס.
+ */
+const ALLOWED_PREVIOUS_STATUSES: Readonly<Record<string, readonly string[]>> = {
+  SENT: ["PENDING", "SENDING"],
+  DELIVERED: ["PENDING", "SENDING", "SENT"],
+  READ: ["PENDING", "SENDING", "SENT", "DELIVERED"],
+  FAILED: ["PENDING", "SENDING", "SENT"],
+};
+
+/** בניית נתוני העדכון לסטטוס מסוים (חותמות זמן וקוד שגיאה רק כשרלוונטיים). */
+function buildStatusUpdateData(
+  newStatus: string,
+  errorCode: string | undefined
+): Record<string, unknown> {
+  const data: Record<string, unknown> = { status: newStatus };
+  if (newStatus === "DELIVERED") data.deliveredAt = new Date();
+  if (newStatus === "READ") data.readAt = new Date();
+  if (newStatus === "SENT") data.sentAt = new Date();
+  if (newStatus === "FAILED" && errorCode) {
+    data.errorCode = errorCode;
+    data.errorMessage = describeTwilioError(errorCode);
+  }
+  return data;
+}
+
+/**
+ * התור הקרוב ביותר בעתיד (SCHEDULED/CONFIRMED) של הלקוח/ה.
+ * תורים שעברו (שנשארו SCHEDULED) אינם נבחרים. אין תור עתידי → null.
+ */
+async function findNextUpcomingAppointment(clientId: string) {
+  return prisma.appointment.findFirst({
+    where: {
+      clientId,
+      status: { in: ["SCHEDULED", "CONFIRMED"] as AppointmentStatus[] },
+      startTime: { gte: new Date() },
+    },
+    orderBy: { startTime: "asc" },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -78,36 +144,27 @@ export async function POST(req: NextRequest) {
     }
 
     // -----------------------------------------------------------------------
-    // עדכון סטטוס מסירה/קריאה של הודעה (FR-WA-03)
+    // עדכון סטטוס מסירה/קריאה של הודעה (FR-WA-03) — מונוטוני, סטטוס לא מוכר מתעלמים
     // -----------------------------------------------------------------------
     if (event.type === "status_update" && event.messageId && event.status) {
-      const statusMap: Record<string, string> = {
-        sent: "SENT",
-        delivered: "DELIVERED",
-        read: "READ",
-        failed: "FAILED",
-        undelivered: "FAILED",
-      };
-      const newStatus =
-        statusMap[event.status.toLowerCase()] ?? event.status.toUpperCase();
+      const newStatus = TWILIO_STATUS_TO_MESSAGE_STATUS.get(event.status.toLowerCase());
 
-      const updateData: Record<string, unknown> = { status: newStatus };
-      if (newStatus === "DELIVERED") updateData.deliveredAt = new Date();
-      if (newStatus === "READ") updateData.readAt = new Date();
-      if (newStatus === "SENT") updateData.sentAt = new Date();
-
-      // עדכון לפי externalId (Twilio Message SID)
-      await prisma.message.updateMany({
-        where: { externalId: event.messageId },
-        data: updateData,
-      });
+      if (newStatus) {
+        // עדכון לפי externalId (Twilio Message SID), רק מסטטוס קודם מותר
+        await prisma.message.updateMany({
+          where: {
+            externalId: event.messageId,
+            status: { in: [...ALLOWED_PREVIOUS_STATUSES[newStatus]] },
+          },
+          data: buildStatusUpdateData(newStatus, event.errorCode),
+        });
+      }
     }
 
     // -----------------------------------------------------------------------
     // טיפול בהודעות נכנסות (FR-WA-06) — תשובות מהירות ובקשות הסרה
     // -----------------------------------------------------------------------
     if (event.type === "inbound_message" && event.from && (event.body || event.buttonPayload)) {
-      const lowerBody = (event.body ?? "").toLowerCase().trim();
       const phone = event.from.replace("whatsapp:", "");
       const client = await prisma.client.findFirst({ where: { phone } });
 
@@ -122,29 +179,19 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // זיהוי לפי ButtonPayload (לחיצה על כפתור תבנית) או לפי טקסט חופשי (שמות כפתורים ישנים/נייטרליים נשמרו).
-      const isConfirm =
-        event.buttonPayload === "appt_confirm" ||
-        ["מאשר", "מאשרת", "מאשר/ת", "confirmed", "כן"].includes(lowerBody);
+      // זיהוי לפי ButtonPayload (לחיצה על כפתור תבנית) או לפי טקסט חופשי מנורמל (inbound-text.ts).
+      const bodyText = event.body ?? "";
+      const isConfirm = event.buttonPayload === "appt_confirm" || isConfirmText(bodyText);
       const isChangeRequest =
-        event.buttonPayload === "appt_change" ||
-        ["צריכה לשנות", "צריך לשנות", "צריך/ה לשנות", "שינוי"].includes(lowerBody);
-      const isOptOut =
-        event.buttonPayload === "promo_optout" ||
-        ["stop", "הסר", "הסרה", "הסירי"].includes(lowerBody);
+        event.buttonPayload === "appt_change" || isChangeRequestText(bodyText);
+      const isOptOut = event.buttonPayload === "promo_optout" || isOptOutText(bodyText);
 
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       // תשובה מהירה "מאשרת" — אישור תור + AppointmentStatusHistory
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       if (isConfirm) {
         if (client) {
-          const appointment = await prisma.appointment.findFirst({
-            where: {
-              clientId: client.id,
-              status: { in: ["SCHEDULED", "CONFIRMED"] as AppointmentStatus[] },
-            },
-            orderBy: { startTime: "asc" },
-          });
+          const appointment = await findNextUpcomingAppointment(client.id);
           if (appointment && appointment.status !== "CONFIRMED") {
             // שמירת שינוי סטטוס + יצירת AppointmentStatusHistory בטרנזקציה אחת
             await prisma.$transaction([
@@ -170,13 +217,7 @@ export async function POST(req: NextRequest) {
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       if (isChangeRequest) {
         if (client) {
-          const appointment = await prisma.appointment.findFirst({
-            where: {
-              clientId: client.id,
-              status: { in: ["SCHEDULED", "CONFIRMED"] as AppointmentStatus[] },
-            },
-            orderBy: { startTime: "asc" },
-          });
+          const appointment = await findNextUpcomingAppointment(client.id);
           if (appointment) {
             const existingNotes = appointment.notes ?? "";
             await prisma.appointment.update({
@@ -190,7 +231,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-      // בקשת הסרה מרשימת תפוצה — STOP / הסר / הסרה / הסירי (FR-WA-06, SRS §11.3)
+      // בקשת הסרה מרשימת תפוצה — STOP / הסר / הסרה / הסירי / הסר אותי (FR-WA-06, SRS §11.3)
       // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
       if (isOptOut) {
         // עדכון הסכמת הדיוור ל-none — תיעוד מתי ואיך בוטלה ההסכמה (SRS §11.3)

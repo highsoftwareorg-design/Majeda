@@ -50,7 +50,12 @@ vi.mock("twilio", () => {
 // --- Imports אחרי המוקים ---
 
 import { MockWhatsAppService } from "@/lib/whatsapp/mock";
-import { TwilioWhatsAppService, buildContentVariables, ContentVariablesError } from "@/lib/whatsapp/twilio";
+import {
+  TwilioWhatsAppService,
+  buildContentVariables,
+  ContentVariablesError,
+  describeTwilioError,
+} from "@/lib/whatsapp/twilio";
 
 // --- בדיקות MockWhatsAppService ---
 
@@ -117,6 +122,32 @@ describe("MockWhatsAppService", () => {
     });
   });
 
+  describe("17.8 — פרטיות בלוג (mock)", () => {
+    it("לא מדפיס מספר טלפון, גוף הודעה או משתנים — רק שם תבנית, MockSID ומזהה Message", async () => {
+      mockPrismaMessageUpdate.mockResolvedValue({ id: "msg-pii", status: "MOCK" });
+      const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+
+      const service = new MockWhatsAppService();
+      await service.sendTemplate({
+        to: "+972501234567",
+        templateName: "appointment_reminder_24h",
+        variables: { firstName: "שרה-בדיקה", address: "רחוב בדיקה 1" },
+        messageId: "msg-pii",
+        freeTextBody: "שלום שרה-בדיקה, מחכות לך ברחוב בדיקה 1",
+      });
+
+      const logged = JSON.stringify(infoSpy.mock.calls);
+      expect(logged).toContain("appointment_reminder_24h");
+      expect(logged).toContain("msg-pii");
+      expect(logged).toContain("MOCK_");
+      expect(logged).not.toContain("972501234567");
+      expect(logged).not.toContain("שרה-בדיקה");
+      expect(logged).not.toContain("רחוב בדיקה");
+      expect(logged).not.toContain("Body:");
+      infoSpy.mockRestore();
+    });
+  });
+
   describe("parseWebhookEvent", () => {
     it("מחזיר null תמיד (אין webhook אמיתי במצב Mock)", () => {
       const service = new MockWhatsAppService();
@@ -168,6 +199,36 @@ describe("TwilioWhatsAppService", () => {
         status: "delivered",
         timestamp: "2025-01-01T12:00:00Z",
       });
+    });
+
+    // Task 17.3 (ד) — ErrorCode של Twilio: רק ערך מספרי 3–6 ספרות נשמר
+    it.each([
+      ["63016", "63016"],
+      ["30007", "30007"],
+      ["123", "123"],
+      ["1234567", undefined],
+      ["63016x", undefined],
+      ["abc", undefined],
+      ["", undefined],
+    ])("status_update עם ErrorCode=%j → errorCode=%j", (raw, expected) => {
+      const service = new TwilioWhatsAppService();
+      const result = service.parseWebhookEvent(
+        { MessageStatus: "failed", MessageSid: "SM_ERR", ErrorCode: raw },
+        "valid-sig"
+      );
+
+      expect(result).toMatchObject({ type: "status_update", status: "failed" });
+      expect(result?.errorCode).toBe(expected);
+    });
+
+    it("status_update ללא ErrorCode → errorCode undefined", () => {
+      const service = new TwilioWhatsAppService();
+      const result = service.parseWebhookEvent(
+        { MessageStatus: "delivered", MessageSid: "SM_OK" },
+        "valid-sig"
+      );
+
+      expect(result?.errorCode).toBeUndefined();
     });
 
     it("מחזיר inbound_message כאשר יש Body ו-From", () => {
@@ -239,6 +300,18 @@ describe("TwilioWhatsAppService", () => {
       );
       expect(result).toBeNull();
     });
+  });
+});
+
+// --- Task 17.3 (ד) — תיאור שגיאות Twilio בעברית (ללא PII) ---
+
+describe("describeTwilioError", () => {
+  it("קוד מוכר (63016) → הודעה קצרה מוגדרת מראש", () => {
+    expect(describeTwilioError("63016")).toBe("מחוץ לחלון 24 שעות — נדרשת תבנית מאושרת");
+  });
+
+  it("קוד לא מוכר → 'שגיאת Twilio (קוד N)'", () => {
+    expect(describeTwilioError("30007")).toBe("שגיאת Twilio (קוד 30007)");
   });
 });
 

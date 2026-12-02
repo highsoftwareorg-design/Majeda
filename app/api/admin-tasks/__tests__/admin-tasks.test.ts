@@ -17,7 +17,7 @@
  * הרצה: `npx vitest run app/api/admin-tasks/__tests__/admin-tasks.test.ts`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 // --- Mocks (vi.hoisted חייב לפני ה-imports) ---
 
@@ -121,6 +121,9 @@ const MOCK_FOLLOW_UP = {
 describe("PATCH /api/admin-tasks/:id — פעולות על משימת מעקב", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // שעון קבוע: now = BASE_DATE (ברירת המחדל של המעקב בבדיקות)
+    vi.useFakeTimers();
+    vi.setSystemTime(BASE_DATE);
     // ברירות מחדל
     mockAuth.mockResolvedValue({ user: { email: "admin@majida.com" } });
     mockAdminTaskFindUnique.mockResolvedValue(MOCK_TASK_OPEN);
@@ -141,6 +144,10 @@ describe("PATCH /api/admin-tasks/:id — פעולות על משימת מעקב",
         return cb(tx);
       }
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   // ════════════════════════════════════════════════════════
@@ -213,6 +220,53 @@ describe("PATCH /api/admin-tasks/:id — פעולות על משימת מעקב",
       expect(mockAdminTaskUpdate).toHaveBeenCalledOnce();
       const updateArg = mockAdminTaskUpdate.mock.calls[0][0];
       expect(updateArg.data.status).toBe("DONE");
+    });
+
+    it("מועד ישן (לפני 10 ימים) → נדחה ל-now + 2 ימים (לא לעבר)", async () => {
+      const oldDate = new Date(BASE_DATE.getTime() - 10 * 24 * 60 * 60 * 1000);
+      mockFollowUpFindUnique.mockResolvedValue({ scheduledDate: oldDate });
+
+      const req = makeRequest({ action: "no_answer" });
+      const res = await PATCH(req, makeParams("task-1"));
+
+      expect(res.status).toBe(200);
+      const updateArg = mockFollowUpUpdate.mock.calls[0][0];
+      const expected = new Date(BASE_DATE.getTime() + TWO_DAYS_MS);
+      expect(updateArg.data.scheduledDate.getTime()).toBe(expected.getTime());
+      expect(updateArg.data.scheduledDate.getTime()).toBeGreaterThan(BASE_DATE.getTime());
+    });
+
+    it("מועד עתידי (עוד 5 ימים) → מועד + 2 ימים", async () => {
+      const futureDate = new Date(BASE_DATE.getTime() + 5 * 24 * 60 * 60 * 1000);
+      mockFollowUpFindUnique.mockResolvedValue({ scheduledDate: futureDate });
+
+      const req = makeRequest({ action: "no_answer" });
+      await PATCH(req, makeParams("task-1"));
+
+      const updateArg = mockFollowUpUpdate.mock.calls[0][0];
+      const expected = new Date(futureDate.getTime() + TWO_DAYS_MS);
+      expect(updateArg.data.scheduledDate.getTime()).toBe(expected.getTime());
+    });
+
+    it("מועד בדיוק now → now + 2 ימים", async () => {
+      mockFollowUpFindUnique.mockResolvedValue({ scheduledDate: new Date(BASE_DATE.getTime()) });
+
+      const req = makeRequest({ action: "no_answer" });
+      await PATCH(req, makeParams("task-1"));
+
+      const updateArg = mockFollowUpUpdate.mock.calls[0][0];
+      expect(updateArg.data.scheduledDate.getTime()).toBe(BASE_DATE.getTime() + TWO_DAYS_MS);
+    });
+
+    it("מועד ישן → המשימה נסגרת DONE והמעקב נשאר PENDING", async () => {
+      const oldDate = new Date(BASE_DATE.getTime() - 3 * 24 * 60 * 60 * 1000);
+      mockFollowUpFindUnique.mockResolvedValue({ scheduledDate: oldDate });
+
+      const req = makeRequest({ action: "no_answer" });
+      await PATCH(req, makeParams("task-1"));
+
+      expect(mockFollowUpUpdate.mock.calls[0][0].data.status).toBe("PENDING");
+      expect(mockAdminTaskUpdate.mock.calls[0][0].data.status).toBe("DONE");
     });
   });
 

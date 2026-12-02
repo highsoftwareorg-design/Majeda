@@ -26,6 +26,7 @@ const {
   mockProcessCampaigns,
   mockCountOpenAdminTasks,
   mockSendDailyAdminWhatsApp,
+  mockSendPendingConfirmations,
 } = vi.hoisted(() => ({
   mockSendReminders24h: vi.fn(),
   mockSendReminders3h: vi.fn(),
@@ -33,6 +34,7 @@ const {
   mockProcessCampaigns: vi.fn(),
   mockCountOpenAdminTasks: vi.fn(),
   mockSendDailyAdminWhatsApp: vi.fn(),
+  mockSendPendingConfirmations: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({
@@ -65,6 +67,10 @@ vi.mock("@/lib/followups/admin-whatsapp", () => ({
   sendDailyAdminWhatsApp: mockSendDailyAdminWhatsApp,
 }));
 
+vi.mock("@/lib/whatsapp/confirmations", () => ({
+  sendPendingAppointmentConfirmations: mockSendPendingConfirmations,
+}));
+
 // --- Import אחרי ה-mocks ---
 import { GET } from "@/app/api/cron/run/route";
 
@@ -93,6 +99,7 @@ describe("GET /api/cron/run — אימות CRON_SECRET (16.7b, fail closed)", ()
     originalSecret = process.env.CRON_SECRET;
     mockCountOpenAdminTasks.mockResolvedValue(0);
     mockSendDailyAdminWhatsApp.mockResolvedValue({ sent: false, reason: "no_tasks" });
+    mockSendPendingConfirmations.mockResolvedValue({ sent: 0, skipped: 0 });
   });
 
   afterEach(() => {
@@ -269,5 +276,45 @@ describe("GET /api/cron/run — תזכורת יומית לבעלים ב-WhatsApp
     expect(allLogged).not.toContain(rawError);
     expect(allLogged).not.toContain("972501234567");
     expect(warnSpy).toHaveBeenCalled();
+  });
+
+  // ── 17.5 (D2): שלב אישורי תורים ממתינים ──────────────────────────────────────
+
+  it("17.5: השלב נקרא ומוחזר תחת results.pendingConfirmations", async () => {
+    mockSendPendingConfirmations.mockResolvedValue({ sent: 2, skipped: 1 });
+
+    const { status, body } = await callCron();
+
+    expect(status).toBe(200);
+    expect(mockSendPendingConfirmations).toHaveBeenCalledOnce();
+    expect(body.results.pendingConfirmations).toEqual({ sent: 2, skipped: 1 });
+  });
+
+  it("17.5: שעות שקט/שבת → results.pendingConfirmations = not_allowed_now", async () => {
+    mockSendPendingConfirmations.mockResolvedValue({ sent: 0, skipped: "not_allowed_now" });
+
+    const { body } = await callCron();
+
+    expect(body.results.pendingConfirmations).toEqual({ sent: 0, skipped: "not_allowed_now" });
+  });
+
+  it("17.5: שלב האישורים זורק → error בלי טקסט גולמי, ושאר השלבים ממשיכים", async () => {
+    const rawError = "db down for +972501234567";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockSendPendingConfirmations.mockRejectedValue(new Error(rawError));
+    mockCountOpenAdminTasks.mockResolvedValue(1);
+    mockSendDailyAdminWhatsApp.mockResolvedValue({ sent: true });
+
+    const { status, body } = await callCron();
+
+    expect(status).toBe(200);
+    expect(body.results.pendingConfirmations).toEqual({ error: "send_failed" });
+    expect(mockProcessFollowUps).toHaveBeenCalled();
+    expect(mockProcessCampaigns).toHaveBeenCalled();
+    expect(body.results.adminDailyWhatsApp).toEqual({ sent: true });
+    const allLogged = JSON.stringify(warnSpy.mock.calls);
+    expect(allLogged).not.toContain("972501234567");
+    expect(allLogged).not.toContain(rawError);
+    warnSpy.mockRestore();
   });
 });

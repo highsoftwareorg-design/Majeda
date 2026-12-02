@@ -45,6 +45,18 @@ export async function GET(req: NextRequest) {
     results.reminders3h = { error: String(e) };
   }
 
+  // ── 2b. Pending appointment confirmations (task 17.5, D2) ───────────────────
+  // Sends confirmations left PENDING in quiet hours / Shabbat. Own try/catch so a
+  // failure here never stops the reminders, follow-ups or campaigns.
+  try {
+    const { sendPendingAppointmentConfirmations } = await import('@/lib/whatsapp/confirmations');
+    results.pendingConfirmations = await sendPendingAppointmentConfirmations();
+  } catch {
+    // No raw error text: it may contain PII (e.g. a phone number).
+    console.warn('[cron/run] שלב אישורי התורים הממתינים נכשל (ללא PII)');
+    results.pendingConfirmations = { error: 'send_failed' };
+  }
+
   // ── 3. Follow-ups (tasks 8.5 / 8.6 / 8.7) ───────────────────────────────────
   try {
     const { processFollowUps } = await import('@/lib/followups/scheduler');

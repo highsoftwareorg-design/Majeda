@@ -7,14 +7,22 @@
  * Each function:
  *   1. Finds appointments in the relevant time window that haven't been reminded yet.
  *   2. Skips quiet hours / Shabbat.
+ *   2א. (17.7) תקרת 3 כשלונות לתור/סוג תזכורת (retry-cap.ts) — הושגה → דילוג לפני ה-claim, בלי שורה חדשה.
  *   3. Claims the appointment atomically (16.6): updateMany({ where: { id, reminderXXhSentAt: null } }) BEFORE sending.
  *      count=0 → another run already claimed it → skipped (no Message, no send).
  *   4. Creates a Message record and sends via the template helper.
+ *   17.8 (mock, WHATSAPP_MODE !== "real"): בלי claim, בלי חותמת reminderXXhSentAt ובלי תקרת FAILED. בדיקה מקדימה:
+ *      קיימת כבר Message לתור/תבנית (בכל סטטוס) → דילוג; אחרת שורת MOCK אחת. כך לא נוצרת הצפה כל 5 דקות.
  *   5. Keeps the claim only when the send succeeded. FAILED / exception → claim released (reminderXXhSentAt back to null)
  *      so the next run inside the window retries (same retry behavior as 14.6). Sequential runs are protected by the claim.
  *
  * הערה (16.6): ללא מיגרציה/unique במסד. ה-claim הוא תנאי אטומי על שורת התור; שחרור מותנה לחותמת של אותה תפיסה בלבד.
  * ריצות שמקבילות זו לזו מוגנות על ידי ה-claim; השחרור הוא best-effort (אם נפל בין claim לשחרור — התור יישאר תפוס עד שחרור ידני).
+ *
+ * חלון התזכורת (17.6): בסיס ±30 דקות סביב הזמן הנומינלי, עם catch-up עד ה-cutoff:
+ *   24h: התור מרוחק ב-[12h, 24h30m] מהריצה. 3h: מרוחק ב-[1h, 3h30m] מהריצה.
+ *   אחרי ה-cutoff לעולם לא שולחים. תזכורת שהנומינלי שלה נפל בשעות שקט/שבת נשלחת בריצה המותרת הראשונה בחלון.
+ *   תור שנקבע אחרי גבול העליון של החלון (startTime − נומינלי + 30 דקות) לא מקבל catch-up (ראו isBookedTooLateForReminder).
  *
  * כתובת המרפאה: `CLINIC_ADDRESS`. חסרה → Message FAILED (missing_clinic_address), בלי שליחה וללא ערך ריק.
  * פרטיות: Message.content שומר רק מזהה תור (ללא שם/טלפון).
@@ -29,6 +37,8 @@ import {
   MISSING_CLINIC_ADDRESS_MESSAGE,
 } from '@/lib/whatsapp/send-with-template';
 import { buildAppointmentTemplateValues } from '@/lib/whatsapp/template-values';
+import { hasReachedFailedCap, logCapSkips } from '@/lib/whatsapp/retry-cap';
+import { isRealMode } from '@/lib/whatsapp/mode';
 
 /** הצורה של תור שנשלף עם לקוח/ה וטיפול (include: client, treatment). */
 interface ReminderAppointment {
@@ -97,8 +107,69 @@ async function sendAppointmentReminder(
   return result.ok;
 }
 
+/**
+ * 17.8 (mock): האם כבר קיימת Message לתור/תבנית בכל סטטוס (MOCK/PENDING/FAILED/...).
+ * ב-real לא נקראת — שם ההגנה היא ה-claim בלבד.
+ */
+async function hasAnyReminderMessage(appointmentId: string, templateName: string): Promise<boolean> {
+  const row = await prisma.message.findFirst({
+    where: { sourceType: 'appointment', sourceId: appointmentId, templateId: templateName },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /** סוג התזכורת — קובע איזו חותמת נתפסת/משתחררת. */
-type ReminderKind = '24h' | '3h';
+export type ReminderKind = '24h' | '3h';
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** הזמן הנומינלי לפני התור (24h / 3h). */
+const NOMINAL_LEAD_MS: Record<ReminderKind, number> = {
+  '24h': 24 * HOUR_MS,
+  '3h': 3 * HOUR_MS,
+};
+
+/** cutoff: התור קרוב מדי (פחות מזה לפני התור) — לא שולחים לעולם. */
+const CUTOFF_LEAD_MS: Record<ReminderKind, number> = {
+  '24h': 12 * HOUR_MS,
+  '3h': 1 * HOUR_MS,
+};
+
+/** חלון בסיס ±30 דקות: הגבול העליון הוא הזמן הנומינלי + 30 דקות. */
+export const REMINDER_WINDOW_SLACK_MS = 30 * MINUTE_MS;
+
+/**
+ * חלון השאילתה לתזכורת בזמן `now`: startTime בין now+cutoff ל-now+נומינלי+30 דקות.
+ * שווה ערך ל-[cutoff, נומינלי+30m] של (startTime − now).
+ */
+export function getReminderWindow(kind: ReminderKind, now: Date): { from: Date; to: Date } {
+  return {
+    from: new Date(now.getTime() + CUTOFF_LEAD_MS[kind]),
+    to: new Date(now.getTime() + NOMINAL_LEAD_MS[kind] + REMINDER_WINDOW_SLACK_MS),
+  };
+}
+
+/**
+ * עזר טהור: האם תור מזכה לתזכורת בזמן `now`. גבולות הכלה (>= ו-<=).
+ * 24h: startTime − now ∈ [12h, 24h30m]. 3h: startTime − now ∈ [1h, 3h30m].
+ */
+export function getReminderEligibility(kind: ReminderKind, startTime: Date, now: Date): boolean {
+  const { from, to } = getReminderWindow(kind, now);
+  const t = startTime.getTime();
+  return t >= from.getTime() && t <= to.getTime();
+}
+
+/**
+ * תור שנקבע אחרי גבול העליון של החלון (startTime − נומינלי + 30 דקות) לא מקבל catch-up:
+ * ללא ההגנה הזו תור שנקבע 20 שעות לפני היה מקבל מיד גם "תזכורת 24h" (כבר קיבל אישור תור).
+ * הסינון ב-JS אחרי findMany (אי אפשר להשוות עמודה לעמודה ב-Prisma where).
+ */
+export function isBookedTooLateForReminder(kind: ReminderKind, startTime: Date, createdAt: Date): boolean {
+  const upperEdge = startTime.getTime() - NOMINAL_LEAD_MS[kind] + REMINDER_WINDOW_SLACK_MS;
+  return createdAt.getTime() > upperEdge;
+}
 
 /**
  * claim אטומי לפני שליחה (16.6): `updateMany` עם תנאי `reminderXXhSentAt: null`.
@@ -175,15 +246,12 @@ async function claimAndSendReminder(
 
 /**
  * Send 24h appointment reminders.
- * Window: appointments starting between 23:50 and 24:10 from now.
+ * Window (17.6): appointments starting 12h to 24h30m from now (cutoff 12h; ±30 דקות סביב 24h + catch-up).
  * Guard field: reminder24hSentAt — null means not yet sent.
  */
-export async function sendReminders24h(): Promise<{ sent: number; skipped: number }> {
+export async function sendReminders24h(): Promise<{ sent: number; skipped: number; mocked: number }> {
   const now = new Date();
-  // 23:50 from now
-  const windowStart = new Date(now.getTime() + (24 * 60 - 10) * 60 * 1000);
-  // 24:10 from now
-  const windowEnd = new Date(now.getTime() + (24 * 60 + 10) * 60 * 1000);
+  const { from: windowStart, to: windowEnd } = getReminderWindow('24h', now);
 
   const appointments = await prisma.appointment.findMany({
     where: {
@@ -195,15 +263,41 @@ export async function sendReminders24h(): Promise<{ sent: number; skipped: numbe
   });
 
   const clinicAddress = getClinicAddress();
+  if (!isRealMode() && !clinicAddress && appointments.length > 0) {
+    console.warn('[whatsapp/reminders] mock: כתובת מרפאה חסרה — דילוג בלי שורת FAILED (ללא PII)');
+  }
   let sent = 0;
   let skipped = 0;
+  let capSkipped = 0;
+  let mocked = 0;
 
   for (const apt of appointments) {
     if (!apt.client?.phone) {
       skipped++;
       continue;
     }
+    if (isBookedTooLateForReminder('24h', apt.startTime, apt.createdAt)) {
+      skipped++;
+      continue;
+    }
     if (isQuietHour(now) || isShabbat(now)) {
+      skipped++;
+      continue;
+    }
+    // 17.8 (mock): שורת MOCK אחת לתור/תבנית — בלי claim, בלי חותמת ובלי תקרת FAILED
+    if (!isRealMode()) {
+      if (!clinicAddress || (await hasAnyReminderMessage(apt.id, 'appointment_reminder_24h'))) {
+        skipped++;
+        continue;
+      }
+      const logged = await sendAppointmentReminder(apt, apt.client.phone, 'appointment_reminder_24h', clinicAddress);
+      if (logged) mocked++;
+      else skipped++;
+      continue;
+    }
+    // 17.7: תקרת 3 כשלונות
+    if (await hasReachedFailedCap({ sourceType: 'appointment', sourceId: apt.id, templateId: 'appointment_reminder_24h' })) {
+      capSkipped++;
       skipped++;
       continue;
     }
@@ -224,22 +318,20 @@ export async function sendReminders24h(): Promise<{ sent: number; skipped: numbe
     sent++;
   }
 
-  return { sent, skipped };
+  logCapSkips(capSkipped);
+  return { sent, skipped, mocked };
 }
 
 // ─── 3h reminder ─────────────────────────────────────────────────────────────
 
 /**
  * Send 3h appointment reminders.
- * Window: appointments starting between 2:50 and 3:10 from now.
+ * Window (17.6): appointments starting 1h to 3h30m from now (cutoff 1h; ±30 דקות סביב 3h + catch-up).
  * Guard field: reminder3hSentAt — null means not yet sent.
  */
-export async function sendReminders3h(): Promise<{ sent: number; skipped: number }> {
+export async function sendReminders3h(): Promise<{ sent: number; skipped: number; mocked: number }> {
   const now = new Date();
-  // 2:50 from now
-  const windowStart = new Date(now.getTime() + (3 * 60 - 10) * 60 * 1000);
-  // 3:10 from now
-  const windowEnd = new Date(now.getTime() + (3 * 60 + 10) * 60 * 1000);
+  const { from: windowStart, to: windowEnd } = getReminderWindow('3h', now);
 
   const appointments = await prisma.appointment.findMany({
     where: {
@@ -251,15 +343,41 @@ export async function sendReminders3h(): Promise<{ sent: number; skipped: number
   });
 
   const clinicAddress = getClinicAddress();
+  if (!isRealMode() && !clinicAddress && appointments.length > 0) {
+    console.warn('[whatsapp/reminders] mock: כתובת מרפאה חסרה — דילוג בלי שורת FAILED (ללא PII)');
+  }
   let sent = 0;
   let skipped = 0;
+  let capSkipped = 0;
+  let mocked = 0;
 
   for (const apt of appointments) {
     if (!apt.client?.phone) {
       skipped++;
       continue;
     }
+    if (isBookedTooLateForReminder('3h', apt.startTime, apt.createdAt)) {
+      skipped++;
+      continue;
+    }
     if (isQuietHour(now) || isShabbat(now)) {
+      skipped++;
+      continue;
+    }
+    // 17.8 (mock): שורת MOCK אחת לתור/תבנית — בלי claim, בלי חותמת ובלי תקרת FAILED
+    if (!isRealMode()) {
+      if (!clinicAddress || (await hasAnyReminderMessage(apt.id, 'appointment_reminder_3h'))) {
+        skipped++;
+        continue;
+      }
+      const logged = await sendAppointmentReminder(apt, apt.client.phone, 'appointment_reminder_3h', clinicAddress);
+      if (logged) mocked++;
+      else skipped++;
+      continue;
+    }
+    // 17.7: תקרת 3 כשלונות
+    if (await hasReachedFailedCap({ sourceType: 'appointment', sourceId: apt.id, templateId: 'appointment_reminder_3h' })) {
+      capSkipped++;
       skipped++;
       continue;
     }
@@ -280,5 +398,6 @@ export async function sendReminders3h(): Promise<{ sent: number; skipped: number
     sent++;
   }
 
-  return { sent, skipped };
+  logCapSkips(capSkipped);
+  return { sent, skipped, mocked };
 }

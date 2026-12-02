@@ -3,7 +3,8 @@
  *
  * גוף הבקשה: { action: "booked" | "no_answer" | "not_interested" }
  *   booked         — נקבע תור: FollowUp.status=BOOKED, callResult=appointment_booked
- *   no_answer      — לא ענה/תה: FollowUp.scheduledDate += 2 ימים, status=PENDING (חוזר ל-Scheduler)
+ *   no_answer      — לא ענה/תה: FollowUp.scheduledDate = max(now, scheduledDate) + 2 ימים, status=PENDING (חוזר ל-Scheduler).
+ *                    מעקב שכבר באיחור נדחה מהרגע הנוכחי ולא מועד עבר, כדי שלא יישלח שוב מיד בריצת ה-cron הבאה.
  *   not_interested — לא מעוניין/ת: FollowUp.status=CANCELLED, callResult=not_interested
  *
  * בכל הפעולות AdminTask.status=DONE ו-callResultAt נשמר.
@@ -70,10 +71,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       }
 
       if (action === "no_answer") {
+        // max(now, scheduledDate) + 2 ימים: מעקב באיחור לא נדחה לעבר
+        const baseMs = Math.max(now.getTime(), followUp.scheduledDate.getTime());
         await tx.followUp.update({
           where: { id: task.followUpId },
           data: {
-            scheduledDate: new Date(followUp.scheduledDate.getTime() + TWO_DAYS_MS),
+            scheduledDate: new Date(baseMs + TWO_DAYS_MS),
             status: "PENDING",
             callResult: "no_answer",
             callResultAt: now,

@@ -17,6 +17,7 @@
 
 import { prisma } from "@/lib/db/prisma";
 import { whatsappService } from "@/lib/whatsapp/index";
+import { isRealMode } from "./mode";
 import { getTemplateByName } from "./template-lookup";
 import { getTemplateDefinition } from "./template-definitions";
 import { isInCustomerServiceWindow } from "./session-window";
@@ -68,11 +69,6 @@ const SEND_ERROR_MESSAGE = "שגיאה בלתי צפויה בשליחת ההוד
 export function getClinicAddress(): string | null {
   const value = process.env.CLINIC_ADDRESS?.trim();
   return value ? value : null;
-}
-
-/** מצב אמיתי (Twilio) לעומת Mock — אותו תנאי כמו ב-index.ts. */
-function isRealMode(): boolean {
-  return process.env.WHATSAPP_MODE === "real";
 }
 
 /** ערכים מנוקים לתצוגה/משתני טקסט חופשי (ערכים ריקים מושמטים). */

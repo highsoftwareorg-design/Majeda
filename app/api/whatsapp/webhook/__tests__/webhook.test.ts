@@ -173,7 +173,7 @@ describe("POST /api/whatsapp/webhook", () => {
     expect(mockMessageUpdateMany).toHaveBeenCalledOnce();
     expect(mockMessageUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { externalId: "SM123" },
+        where: { externalId: "SM123", status: { in: ["PENDING", "SENDING", "SENT"] } },
         data: expect.objectContaining({
           status: "DELIVERED",
           deliveredAt: expect.any(Date),
@@ -419,6 +419,318 @@ describe("POST /api/whatsapp/webhook", () => {
     const response = await POST(req as Parameters<typeof POST>[0]);
 
     expect(response.status).toBe(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 17.3 — תור קרוב בעתיד, נרמול טקסט הסרה/אישור, עדכוני סטטוס מונוטוניים, קוד שגיאה
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface FakeAppointment {
+  id: string;
+  clientId: string;
+  status: string;
+  startTime: Date;
+  notes: string | null;
+}
+
+/**
+ * מדמה את `findFirst` של Prisma בזיכרון: מסנן לפי clientId, status.in ו-startTime.gte, וממיין לפי startTime asc.
+ * אם ה-where לא כולל startTime.gte — הקריאה נכשלת (כך הבדיקה תזהה חזרה לתור ישן).
+ */
+function mockAppointmentsInMemory(appointments: FakeAppointment[]) {
+  mockAppointmentFindFirst.mockImplementation(
+    async (args: {
+      where: { clientId: string; status: { in: string[] }; startTime: { gte: Date } };
+    }) => {
+      const { clientId, status, startTime } = args.where;
+      const matches = appointments
+        .filter((a) => a.clientId === clientId)
+        .filter((a) => status.in.includes(a.status))
+        .filter((a) => a.startTime.getTime() >= startTime.gte.getTime())
+        .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+      return matches[0] ?? null;
+    }
+  );
+}
+
+function postWithEvent(event: Record<string, unknown>) {
+  mockParseWebhookEvent.mockReturnValue(event);
+  return POST(makePostRequest({ dummy: true }) as Parameters<typeof POST>[0]);
+}
+
+describe("POST /api/whatsapp/webhook — Task 17.3", () => {
+  const now = Date.now();
+  const oldAppointment: FakeAppointment = {
+    id: "appt-old",
+    clientId: "client-1",
+    status: "SCHEDULED",
+    startTime: new Date(now - 10 * DAY_MS),
+    notes: null,
+  };
+  const futureAppointment: FakeAppointment = {
+    id: "appt-future",
+    clientId: "client-1",
+    status: "SCHEDULED",
+    startTime: new Date(now + 2 * DAY_MS),
+    notes: null,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockTransaction.mockImplementation(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
+    mockAppointmentUpdate.mockResolvedValue({});
+    mockAppointmentStatusHistoryCreate.mockResolvedValue({ id: "hist-1" });
+    mockClientFindFirst.mockResolvedValue({ id: "client-1" });
+  });
+
+  describe("(א) תור עתידי הקרוב ביותר, לא תור ישן שנשאר SCHEDULED", () => {
+    it("'מאשרת' — השאילתה מסננת startTime >= עכשיו והעדכון חל על התור העתידי", async () => {
+      mockAppointmentsInMemory([oldAppointment, futureAppointment]);
+
+      const response = await postWithEvent({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: "מאשרת",
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockAppointmentFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ startTime: { gte: expect.any(Date) } }),
+          orderBy: { startTime: "asc" },
+        })
+      );
+      expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
+      expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "appt-future" }, data: { status: "CONFIRMED" } })
+      );
+    });
+
+    it("'מאשרת' — אין תור עתידי (רק ישן) → אין עדכון ואין שגיאה (200)", async () => {
+      mockAppointmentsInMemory([oldAppointment]);
+
+      const response = await postWithEvent({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: "מאשרת",
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ received: true });
+      expect(mockAppointmentUpdate).not.toHaveBeenCalled();
+      expect(mockTransaction).not.toHaveBeenCalled();
+    });
+
+    it("'צריכה לשנות' — הערת השינוי נכתבת לתור העתידי הקרוב, לא לישן", async () => {
+      mockAppointmentsInMemory([oldAppointment, futureAppointment]);
+
+      await postWithEvent({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: "צריכה לשנות",
+      });
+
+      expect(mockAppointmentFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ startTime: { gte: expect.any(Date) } }),
+        })
+      );
+      expect(mockAppointmentUpdate).toHaveBeenCalledOnce();
+      expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "appt-future" },
+          data: { notes: expect.stringContaining("לטיפול קבלה") },
+        })
+      );
+    });
+  });
+
+  describe("(ב) נרמול טקסט הסרה ואישור", () => {
+    it.each([["STOP!"], [" הסר. "], ["הסר אותי!"], ["Stop"], ["הסירי"], ["הסרה"]])(
+      "'%s' → הסרה: marketingConsentChannel=none",
+      async (text) => {
+        await postWithEvent({
+          type: "inbound_message",
+          from: "whatsapp:+972501234567",
+          body: text,
+        });
+
+        expect(mockClientUpdateMany).toHaveBeenCalledOnce();
+        expect(mockClientUpdateMany).toHaveBeenCalledWith({
+          where: { phone: "+972501234567" },
+          data: { marketingConsentChannel: "none", marketingConsentAt: expect.any(Date) },
+        });
+      }
+    );
+
+    it.each([
+      ["אל תסירו אותי מהרשימה בבקשה"],
+      ["הסר את הטלפון מהמכשיר"],
+      ["מאשרת את התור שלי"],
+    ])("'%s' — תוכן לא קשור אינו מזוהה כהסרה", async (text) => {
+      await postWithEvent({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: text,
+      });
+
+      expect(mockClientUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("buttonPayload=promo_optout עם טקסט אחר — עדיין הסרה", async () => {
+      await postWithEvent({
+        type: "inbound_message",
+        from: "whatsapp:+972501234567",
+        body: "שלום",
+        buttonPayload: "promo_optout",
+      });
+
+      expect(mockClientUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ marketingConsentChannel: "none" }) })
+      );
+    });
+
+    it.each([["מאשר/ת"], ["מאשרת!"], [" מאשרת. "], ["כן"]])(
+      "'%s' → אישור תור לתור העתידי",
+      async (text) => {
+        mockAppointmentsInMemory([futureAppointment]);
+
+        await postWithEvent({
+          type: "inbound_message",
+          from: "whatsapp:+972501234567",
+          body: text,
+        });
+
+        expect(mockAppointmentUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { id: "appt-future" }, data: { status: "CONFIRMED" } })
+        );
+      }
+    );
+  });
+
+  describe("(ג) עדכוני סטטוס מונוטוניים", () => {
+    it("delivered — מעודכן רק מ-PENDING/SENDING/SENT (לא DELIVERED/READ/MOCK); deliveredAt נקבע", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM1", status: "delivered" });
+
+      expect(mockMessageUpdateMany).toHaveBeenCalledOnce();
+      const call = mockMessageUpdateMany.mock.calls[0][0];
+      expect(call.where).toEqual({
+        externalId: "SM1",
+        status: { in: ["PENDING", "SENDING", "SENT"] },
+      });
+      expect(call.where.status.in).not.toContain("DELIVERED");
+      expect(call.where.status.in).not.toContain("READ");
+      expect(call.where.status.in).not.toContain("MOCK");
+      expect(call.data).toEqual({ status: "DELIVERED", deliveredAt: expect.any(Date) });
+    });
+
+    it("read — מעודכן מ-PENDING/SENDING/SENT/DELIVERED בלבד (לא READ); readAt נקבע", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM2", status: "read" });
+
+      const call = mockMessageUpdateMany.mock.calls[0][0];
+      expect(call.where.status.in).toEqual(["PENDING", "SENDING", "SENT", "DELIVERED"]);
+      expect(call.where.status.in).not.toContain("READ");
+      expect(call.data).toEqual({ status: "READ", readAt: expect.any(Date) });
+    });
+
+    it("sent — מעודכן רק מ-PENDING/SENDING; sentAt נקבע", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM3", status: "sent" });
+
+      const call = mockMessageUpdateMany.mock.calls[0][0];
+      expect(call.where.status.in).toEqual(["PENDING", "SENDING"]);
+      expect(call.data).toEqual({ status: "SENT", sentAt: expect.any(Date) });
+    });
+
+    it("failed — לא דורס DELIVERED/READ (מותר רק מ-PENDING/SENDING/SENT)", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM4", status: "failed" });
+
+      const call = mockMessageUpdateMany.mock.calls[0][0];
+      expect(call.where.status.in).toEqual(["PENDING", "SENDING", "SENT"]);
+      expect(call.data).toEqual({ status: "FAILED" });
+    });
+
+    it("undelivered → FAILED", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM5", status: "undelivered" });
+
+      expect(mockMessageUpdateMany).toHaveBeenCalledOnce();
+      expect(mockMessageUpdateMany.mock.calls[0][0].data).toEqual({ status: "FAILED" });
+    });
+
+    it("failed עם errorCode=63016 — נשמר errorCode ו-errorMessage בעברית", async () => {
+      await postWithEvent({
+        type: "status_update",
+        messageId: "SM6",
+        status: "failed",
+        errorCode: "63016",
+      });
+
+      expect(mockMessageUpdateMany.mock.calls[0][0].data).toEqual({
+        status: "FAILED",
+        errorCode: "63016",
+        errorMessage: "מחוץ לחלון 24 שעות — נדרשת תבנית מאושרת",
+      });
+    });
+
+    it("failed עם errorCode לא מוכר — errorMessage גנרי בעברית עם הקוד", async () => {
+      await postWithEvent({
+        type: "status_update",
+        messageId: "SM7",
+        status: "undelivered",
+        errorCode: "30007",
+      });
+
+      expect(mockMessageUpdateMany.mock.calls[0][0].data).toEqual({
+        status: "FAILED",
+        errorCode: "30007",
+        errorMessage: "שגיאת Twilio (קוד 30007)",
+      });
+    });
+
+    it("failed ללא errorCode — לא נכתב errorCode/errorMessage", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM8", status: "failed" });
+
+      const data = mockMessageUpdateMany.mock.calls[0][0].data;
+      expect(data).not.toHaveProperty("errorCode");
+      expect(data).not.toHaveProperty("errorMessage");
+    });
+
+    it("errorCode לא מוכר/לא נתמך בסטטוס delivered — לא נכתב", async () => {
+      await postWithEvent({
+        type: "status_update",
+        messageId: "SM9",
+        status: "delivered",
+        errorCode: "63016",
+      });
+
+      expect(mockMessageUpdateMany.mock.calls[0][0].data).not.toHaveProperty("errorCode");
+    });
+
+    it("סטטוס באותיות גדולות (Delivered) מנורמל ל-DELIVERED", async () => {
+      await postWithEvent({ type: "status_update", messageId: "SM10", status: "Delivered" });
+
+      expect(mockMessageUpdateMany.mock.calls[0][0].data).toEqual({
+        status: "DELIVERED",
+        deliveredAt: expect.any(Date),
+      });
+    });
+
+    it.each([
+      ["queued"],
+      ["accepted"],
+      ["sending"],
+      ["scheduled"],
+      ["partially_delivered"],
+      ["some_unknown_status"],
+      ["constructor"],
+    ])("סטטוס '%s' (ביניים/לא מוכר) — מתעלמים: אין קריאת עדכון", async (status) => {
+      const response = await postWithEvent({ type: "status_update", messageId: "SM11", status });
+
+      expect(response.status).toBe(200);
+      expect(mockMessageUpdateMany).not.toHaveBeenCalled();
+    });
   });
 });
 

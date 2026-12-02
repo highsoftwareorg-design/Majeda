@@ -82,6 +82,14 @@ function sanitizeContentVariables(vars: Record<string, string>): Record<string, 
   return result;
 }
 
+/**
+ * מחזיר הודעה קצרה בעברית לקוד שגיאה של Twilio (נשמרת ב-Message.errorMessage).
+ * לקוד לא מוכר — "שגיאת Twilio (קוד N)". אין בה PII.
+ */
+export function describeTwilioError(code: string): string {
+  return TWILIO_ERROR_MESSAGES[code] ?? `שגיאת Twilio (קוד ${code})`;
+}
+
 /** ממפה שגיאה לשדות Message (errorCode/errorMessage) בלי לחשוף PII. */
 function mapSendError(err: unknown): { errorCode?: string; errorMessage: string } {
   if (err instanceof ContentVariablesError) {
@@ -92,10 +100,9 @@ function mapSendError(err: unknown): { errorCode?: string; errorMessage: string 
     return { errorMessage: "שגיאה בלתי צפויה בשליחת ההודעה" };
   }
   const codeStr = String(code);
-  const known = TWILIO_ERROR_MESSAGES[codeStr];
   return {
     errorCode: codeStr,
-    errorMessage: known ?? `שגיאת Twilio (קוד ${codeStr})`,
+    errorMessage: describeTwilioError(codeStr),
   };
 }
 
@@ -204,10 +211,14 @@ export class TwilioWhatsAppService implements WhatsAppService {
 
     // עדכון סטטוס מסירה (Twilio Status Callback)
     if (params.MessageStatus && params.MessageSid) {
+      // ErrorCode של Twilio: רק ערך מספרי (3–6 ספרות); אחרת מתעלמים (לא נשמר ב-DB)
+      const rawErrorCode = params.ErrorCode?.trim() ?? "";
+      const errorCode = /^\d{3,6}$/.test(rawErrorCode) ? rawErrorCode : undefined;
       return {
         type: "status_update",
         messageId: params.MessageSid,
         status: params.MessageStatus,
+        errorCode,
         timestamp: params.Timestamp,
       };
     }

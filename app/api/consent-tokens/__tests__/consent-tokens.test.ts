@@ -17,7 +17,7 @@
  * הרצה: `npx vitest run app/api/consent-tokens/__tests__/`
  */
 
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/auth/auth", () => ({
   auth: () => Promise.resolve({ user: { id: "admin", email: "admin@test" } }),
@@ -157,6 +157,9 @@ function makeRequest(body: unknown): import("next/server").NextRequest {
 describe("POST /api/consent-tokens", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // כתובת אפליקציה מוגדרת (ללא localhost); SITE_URL ריק = חסר
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
 
     // ברירת מחדל: אין רשומה קיימת
     mockSignedConsentFindFirst.mockResolvedValue(null);
@@ -175,6 +178,10 @@ describe("POST /api/consent-tokens", () => {
       path: "free_text",
       externalId: "ext-1",
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   // ---- בדיקה 1: POST תקין יוצר SignedConsent עם signingToken ו-signingTokenExpiresAt ----
@@ -259,7 +266,7 @@ describe("POST /api/consent-tokens", () => {
     expect(callArg.values.firstName).toBe(MOCK_CLIENT.firstName);
     expect(callArg.values.signingUrl).toMatch(/\/sign\/[0-9a-f-]{36}$/i);
     const createdToken = mockSignedConsentCreate.mock.calls[0][0].data.signingToken;
-    expect(callArg.values.signingUrl).toBe(`https://localhost:3000/sign/${createdToken}`);
+    expect(callArg.values.signingUrl).toBe(`https://app.example.test/sign/${createdToken}`);
   });
 
   it("אין קריאה ישירה ל-whatsappService.sendTemplate", async () => {

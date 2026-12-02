@@ -40,10 +40,10 @@ export class MockWhatsAppService implements WhatsAppService {
       },
     });
 
+    // 17.8 (פרטיות): לא מדפיסים גוף הודעה, מספר טלפון או משתנים — רק שם תבנית, MockSID ומזהה Message
     console.info(
       "[WhatsApp Mock] הודעה מדומה (לא נשלחה בפועל):\n" +
         `  Template: ${templateName}\n` +
-        `  Body:     ${composedBody}\n` +
         `  MockSID:  ${mockSid}\n` +
         `  DB MsgId: ${messageId}`
     );

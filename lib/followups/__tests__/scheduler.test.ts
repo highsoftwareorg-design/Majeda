@@ -31,10 +31,12 @@ const {
   mockAdminTaskFindFirst,
   mockAdminTaskCreate,
   mockAdminTaskDelete,
+  mockMessageCount,
   mockSendTemplate,
   mockIsQuietHour,
   mockIsShabbat,
 } = vi.hoisted(() => ({
+  mockMessageCount: vi.fn().mockResolvedValue(0),
   mockFollowUpFindMany: vi.fn(),
   mockFollowUpUpdate: vi.fn().mockResolvedValue({}),
   mockMessageCreate: vi.fn().mockResolvedValue({ id: "msg-1" }),
@@ -59,6 +61,7 @@ vi.mock("@/lib/db/prisma", () => ({
       create: mockMessageCreate,
       findFirst: mockMessageFindFirst,
       updateMany: mockMessageUpdateMany,
+      count: mockMessageCount,
     },
     whatsAppTemplate: {
       findUnique: mockWhatsAppTemplateFindUnique,
@@ -135,7 +138,8 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
     // ברירות מחדל לאחר clearAllMocks
     mockFollowUpUpdate.mockResolvedValue({});
     mockMessageCreate.mockResolvedValue({ id: "msg-1" });
-    mockWhatsAppTemplateFindUnique.mockResolvedValue({ category: "UTILITY" });
+    // תבנית מאושרת (Content API): שליחה ב-real עוברת את שכבת האישור בלי תלות בחלון השירות
+    mockWhatsAppTemplateFindUnique.mockResolvedValue({ category: "UTILITY", approvalStatus: "APPROVED", contentSid: "HX_TEST_FOLLOWUP" });
     mockAdminTaskFindFirst.mockResolvedValue(null);
     mockAdminTaskCreate.mockResolvedValue({ id: "task-1" });
     mockSendTemplate.mockResolvedValue({ externalId: "MOCK_WA_123" });
@@ -143,7 +147,9 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
     mockIsShabbat.mockReturnValue(false);
     mockMessageFindFirst.mockResolvedValue(null);
     mockMessageUpdateMany.mockResolvedValue({ count: 1 });
-    delete process.env.WHATSAPP_MODE; // מצב Mock (ברירת מחדל בבדיקות)
+    mockMessageCount.mockResolvedValue(0);
+    // 17.8: ברירת המחדל של הקובץ = real (כמו לפני 17.8); מצב mock נבדק בבלוק 17.8 בסוף הקובץ
+    process.env.WHATSAPP_MODE = "real";
   });
 
   afterEach(() => {
@@ -168,9 +174,10 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       // 14.6: ללא clientTemplateId מוגדר → post_treatment_followup
       expect(callArg.templateName).toBe("post_treatment_followup");
       // משתנים: firstName + treatment (שם הטיפול מהכלל, ללא קידומת "טיפול")
-      expect(callArg.freeTextBody).toContain("פנים");
-      expect(callArg.freeTextBody).toContain("מג'ידה");
-      expect(callArg.freeTextBody).not.toMatch(/\{\{|undefined|null/);
+      // תבנית מאושרת → Content API: המשתנים מופיעים ב-contentVariables (ללא undefined/null)
+      expect(callArg.contentSid).toBe("HX_TEST_FOLLOWUP");
+      expect(Object.values(callArg.contentVariables)).toEqual(expect.arrayContaining(["פנים", "מג'ידה"]));
+      expect(Object.values(callArg.contentVariables).join(" ")).not.toMatch(/undefined|null/);
     });
 
     it("followUp.update נקרא עם status=SENT לאחר שליחה", async () => {
@@ -382,8 +389,9 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       return Object.entries(where).every(([key, expected]) => {
         const actual = row[key];
         if (expected && typeof expected === "object") {
-          const cond = expected as { not?: unknown; in?: unknown[] };
+          const cond = expected as { not?: unknown; in?: unknown[]; notIn?: unknown[] };
           if ("not" in cond) return actual !== cond.not;
+          if ("notIn" in cond) return !(cond.notIn ?? []).includes(actual); // 17.8: סינון mock/real
           if ("in" in cond) return (cond.in ?? []).includes(actual);
         }
         return actual === expected;
@@ -561,5 +569,296 @@ describe("processFollowUps — scheduler (משימה 8.5/8.6)", () => {
       expect(mockSendTemplate).not.toHaveBeenCalled();
       expect(r1.adminTasksCreated + r2.adminTasksCreated).toBe(1);
     });
+  });
+});
+
+// ════════════════════════════════════════════════════════
+// 17.7 — תקרת 3 כשלונות למעקב (לפני message.create)
+// ════════════════════════════════════════════════════════
+
+/** שורת Message מדומה לתקרה (שדות שנבדקים ב-where בלבד). */
+type FollowUpCapRow = Record<string, unknown> & {
+  id: string;
+  status: string;
+  errorCode: string | null;
+  sourceType: string | null;
+  sourceId: string | null;
+};
+
+function matchesFollowUpField(row: FollowUpCapRow, field: string, cond: unknown): boolean {
+  const val = row[field];
+  if (cond === null) return val === null;
+  if (typeof cond === "object" && cond !== null) {
+    const c = cond as { in?: unknown[]; notIn?: unknown[] };
+    if (c.in) return c.in.includes(val);
+    if (c.notIn) return !c.notIn.includes(val);
+  }
+  return val === cond;
+}
+
+function matchesFollowUpWhere(row: FollowUpCapRow, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    if (key === "OR") {
+      return (cond as Record<string, unknown>[]).some((sub) =>
+        Object.entries(sub).every(([f, c]) => matchesFollowUpField(row, f, c))
+      );
+    }
+    return matchesFollowUpField(row, key, cond);
+  });
+}
+
+describe("17.7 — תקרת 3 כשלונות למעקב (ללא שורות FAILED בכל ריצה)", () => {
+  let rows: FollowUpCapRow[];
+  let seq: number;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  /** מזריע n שורות FAILED למעקב (errorCode ברירת מחדל: no_approved_template — נספרת בתקרה). */
+  function seedFailed(followUpId: string, n: number, errorCode: string | null = "no_approved_template") {
+    for (let i = 0; i < n; i++) {
+      rows.push({
+        id: `seed-${++seq}`,
+        status: "FAILED",
+        errorCode,
+        sourceType: "follow_up",
+        sourceId: followUpId,
+      });
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows = [];
+    seq = 0;
+    process.env.WHATSAPP_MODE = "real";
+    mockIsQuietHour.mockReturnValue(false);
+    mockIsShabbat.mockReturnValue(false);
+    // תבנית לא מאושרת + מחוץ לחלון → no_approved_template (FAILED, בלי שליחה)
+    mockWhatsAppTemplateFindUnique.mockResolvedValue({
+      category: "UTILITY",
+      approvalStatus: "NOT_SUBMITTED",
+      contentSid: null,
+    });
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockFollowUpUpdate.mockResolvedValue({});
+    mockAdminTaskFindFirst.mockResolvedValue(null);
+    // מסד מדומה מינימלי: create מוסיף שורה, updateMany מעדכן לפי where, count סופר לפי where
+    mockMessageCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+      const row = { id: `m-${++seq}`, errorCode: null, errorMessage: null, ...data } as unknown as FollowUpCapRow;
+      rows.push(row);
+      return row;
+    });
+    mockMessageUpdateMany.mockImplementation(
+      async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        const matched = rows.filter((r) => matchesFollowUpWhere(r, where));
+        matched.forEach((r) => Object.assign(r, data));
+        return { count: matched.length };
+      }
+    );
+    mockMessageCount.mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
+      rows.filter((r) => matchesFollowUpWhere(r, where)).length
+    );
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    delete process.env.WHATSAPP_MODE;
+  });
+
+  it("10 ריצות עם כשל קבוע → בדיוק 3 שורות FAILED ו-3 יצירות Message", async () => {
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+    for (let i = 0; i < 10; i++) {
+      await processFollowUps();
+    }
+
+    expect(rows.filter((r) => r.status === "FAILED" && r.sourceId === "followup-client")).toHaveLength(3);
+    expect(mockMessageCreate).toHaveBeenCalledTimes(3);
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("3 כשלונות קיימים → אין Message חדש, המעקב נשאר PENDING (לא SENT), skipped עולה", async () => {
+    seedFailed("followup-client", 3);
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+    const result = await processFollowUps();
+
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    const sentCall = mockFollowUpUpdate.mock.calls.find((call) => call[0]?.data?.status === "SENT");
+    expect(sentCall).toBeUndefined();
+    expect(result.sentToClient).toBe(0);
+    expect(result.skipped).toBe(1);
+  });
+
+  it("שורות duplicate_run אינן נספרות בתקרה — המשך ניסיונות רגיל", async () => {
+    seedFailed("followup-client", 5, "duplicate_run");
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+    await processFollowUps();
+
+    expect(mockMessageCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("2 כשלונות קיימים → עדיין מנסה", async () => {
+    seedFailed("followup-client", 2);
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+
+    await processFollowUps();
+
+    expect(mockMessageCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("לוג מצטבר אחד לריצה: 2 מעקבים שנחסמו → שורת אזהרה אחת עם הספירה", async () => {
+    seedFailed("followup-client", 3);
+    seedFailed("followup-2", 3);
+    mockFollowUpFindMany.mockResolvedValue([
+      CLIENT_FOLLOW_UP,
+      { ...CLIENT_FOLLOW_UP, id: "followup-2" },
+    ]);
+
+    const result = await processFollowUps();
+
+    expect(result.skipped).toBe(2);
+    const capLogs = warnSpy.mock.calls.filter((c: unknown[]) => String(c[0]).includes("דולגו"));
+    expect(capLogs).toHaveLength(1);
+    expect(String(capLogs[0][0])).toContain("2 הודעות דולגו");
+  });
+
+  it("הצלחה אחרי 2 כשלונות: המעקב נשלח ומסומן SENT", async () => {
+    const err = new Error("שגיאה בדיקה");
+    // שני כשלונות (no_approved_template) ואז תבנית מאושרת ושליחה מוצלחת
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+    mockWhatsAppTemplateFindUnique.mockResolvedValue({ category: "UTILITY", approvalStatus: "APPROVED", contentSid: "HX_FU" });
+    mockSendTemplate.mockRejectedValueOnce(err).mockRejectedValueOnce(err).mockResolvedValueOnce({ externalId: "MOCK_OK" });
+
+    const results: Array<{ sentToClient: number }> = [];
+    for (let i = 0; i < 3; i++) {
+      results.push(await processFollowUps());
+    }
+
+    expect(results.map((r) => r.sentToClient)).toEqual([0, 0, 1]);
+    expect(rows.filter((r) => r.status === "FAILED" && r.sourceId === "followup-client")).toHaveLength(2);
+  });
+});
+
+// ════════════════════════════════════════════════════════
+// 17.8 — מצב mock (D5): יומן MOCK בלבד (בלי messageId/SENT, בלי תקרה); mock→real לא נחסם
+// ════════════════════════════════════════════════════════
+
+describe("17.8 — scheduler במצב mock", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockIsQuietHour.mockReturnValue(false);
+    mockIsShabbat.mockReturnValue(false);
+    // תבנית מאושרת (Content API): שליחה ב-real עוברת את שכבת האישור בלי תלות בחלון השירות
+    mockWhatsAppTemplateFindUnique.mockResolvedValue({ category: "UTILITY", approvalStatus: "APPROVED", contentSid: "HX_TEST_FOLLOWUP" });
+    mockMessageFindFirst.mockResolvedValue(null);
+    mockMessageUpdateMany.mockResolvedValue({ count: 1 });
+    mockMessageCreate.mockResolvedValue({ id: "msg-1" });
+    mockFollowUpUpdate.mockResolvedValue({});
+    mockSendTemplate.mockResolvedValue({ externalId: "MOCK_WA_123" });
+    mockAdminTaskFindFirst.mockResolvedValue(null);
+    mockAdminTaskCreate.mockResolvedValue({ id: "task-1" });
+    mockFollowUpFindMany.mockResolvedValue([CLIENT_FOLLOW_UP]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("מעקב client במצב mock → שורת יומן אחת, בלי messageId ובלי SENT; המעקב נשאר PENDING", async () => {
+    const result = await processFollowUps();
+
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    expect(mockFollowUpUpdate).not.toHaveBeenCalled();
+    expect(result.sentToClient).toBe(0);
+    expect(result.mocked).toBe(1);
+  });
+
+  it("ריצה שנייה במצב mock (שורת MOCK קיימת) → לא נוצרת שורה ולא נקראת שליחה", async () => {
+    mockMessageFindFirst.mockResolvedValue({ id: "msg-mock-old" });
+
+    const result = await processFollowUps();
+
+    expect(mockMessageFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ sourceType: "follow_up", sourceId: "followup-client" }),
+      }),
+    );
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(mockFollowUpUpdate).not.toHaveBeenCalled();
+    expect(result.mocked).toBe(0);
+  });
+
+  it("10 ריצות במצב mock על אותו מעקב → שורת יומן אחת בלבד", async () => {
+    let rows = 0;
+    mockMessageFindFirst.mockImplementation(async () => (rows > 0 ? { id: "msg-1" } : null));
+    mockMessageCreate.mockImplementation(async () => {
+      rows++;
+      return { id: "msg-1" };
+    });
+
+    for (let i = 0; i < 10; i++) {
+      await processFollowUps();
+    }
+
+    expect(mockMessageCreate).toHaveBeenCalledTimes(1);
+    expect(mockSendTemplate).toHaveBeenCalledTimes(1);
+    expect(mockFollowUpUpdate).not.toHaveBeenCalled();
+  });
+
+  it("mock: לא נקראת תקרת הכשלונות (message.count) ולא נוצרות שורות FAILED", async () => {
+    await processFollowUps();
+
+    expect(mockMessageCount).not.toHaveBeenCalled();
+    const failed = mockMessageCreate.mock.calls.filter(([arg]) => arg?.data?.status === "FAILED");
+    expect(failed).toHaveLength(0);
+  });
+
+  it("mock: מעקב admin-only נשאר כמו היום (AdminTask, SENT)", async () => {
+    mockFollowUpFindMany.mockResolvedValue([ADMIN_FOLLOW_UP]);
+
+    const result = await processFollowUps();
+
+    expect(mockAdminTaskCreate).toHaveBeenCalledOnce();
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockFollowUpUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "followup-admin" }, data: { status: "SENT" } }),
+    );
+    expect(result.adminTasksCreated).toBe(1);
+  });
+
+  it("mock: שעות שקט → מדולג בלי יצירת שורה", async () => {
+    mockIsQuietHour.mockReturnValue(true);
+
+    const result = await processFollowUps();
+
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    expect(result.mocked).toBe(0);
+  });
+
+  it("מעבר mock→real: שורת MOCK קיימת לא חוסמת; הסינון ב-real מתעלם מ-MOCK והמעקב נשלח", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "real");
+    // ב-real ה-where של הבדיקה המוקדמת מתעלם מ-MOCK (ה-DB מחזיר null כשרק MOCK קיימת)
+    mockMessageFindFirst.mockResolvedValue(null);
+
+    const result = await processFollowUps();
+
+    expect(mockMessageFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { notIn: ["FAILED", "MOCK"] } }),
+      }),
+    );
+    expect(mockMessageCreate).toHaveBeenCalledOnce();
+    expect(mockSendTemplate).toHaveBeenCalledOnce();
+    expect(mockFollowUpUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "followup-client" }, data: { messageId: "msg-1" } }),
+    );
+    expect(result.sentToClient).toBe(1);
   });
 });

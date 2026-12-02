@@ -2,6 +2,7 @@
  * lib/followups/__tests__/admin-whatsapp.test.ts
  * Task 15.4 — בדיקות ל-sendDailyAdminWhatsApp (התזכורת היומית לבעלים ב-WhatsApp).
  * Task 16.5 — הגנת "פעם ביום" (ריצות חוזרות, מקביליות, גבול יום ישראלי, מגבלת FAILED).
+ * Task 17.4 — שעות שקט (לפני 08:00 / מ-21:00 בשעון ישראל) ושבת (שישי 18:00 עד שבת 23:00), חורף וקיץ.
  *
  * הכל מול מוקים: prisma (store בזיכרון עם findMany/create/updateMany), getAdminWhatsAppRecipient,
  * sendTemplatedMessage. אין שליחה אמיתית ואין Twilio.
@@ -139,12 +140,15 @@ beforeEach(() => {
   }
   mockGetRecipient.mockReturnValue(RECIPIENT);
   mockSendTemplated.mockResolvedValue({ ok: true, path: "content", externalId: "SM_test" });
+  // 17.8: ברירת המחדל של הקובץ = real (כמו לפני 17.8); מצב mock נבדק בבלוק 17.8 בסוף הקובץ
+  process.env.WHATSAPP_MODE = "real";
   // יום קבוע באמצע היום (12:00 ישראל, 1 בדצמבר 2026 = חורף UTC+2)
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
 });
 
 afterEach(() => {
+  delete process.env.WHATSAPP_MODE;
   vi.useRealTimers();
   for (const m of consoleMethods) spies[m].mockRestore();
 });
@@ -265,12 +269,12 @@ describe("sendDailyAdminWhatsApp — הגנת פעם ביום (16.5)", () => {
     expect(mockSendTemplated).not.toHaveBeenCalled();
   });
 
-  it("גבול יום ישראלי (חורף): 23:59 ישראל ב-1.12 → מפתח 2026-12-01; 00:00 ישראל ב-2.12 → נשלחת שוב", async () => {
-    vi.setSystemTime(new Date("2026-12-01T21:59:00Z")); // 23:59 בישראל, 1.12
+  it("גבול יום ישראלי (חורף): 20:59 ישראל ב-1.12 → מפתח 2026-12-01; 08:00 ישראל ב-2.12 → נשלחת שוב", async () => {
+    vi.setSystemTime(new Date("2026-12-01T18:59:00Z")); // 20:59 בישראל, 1.12 (בתוך החלון)
     expect(israelDayKey()).toBe("2026-12-01");
     expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: true });
 
-    vi.setSystemTime(new Date("2026-12-01T22:00:00Z")); // 00:00 בישראל, 2.12
+    vi.setSystemTime(new Date("2026-12-02T06:00:00Z")); // 08:00 בישראל, 2.12
     expect(israelDayKey()).toBe("2026-12-02");
     expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: true });
 
@@ -278,13 +282,15 @@ describe("sendDailyAdminWhatsApp — הגנת פעם ביום (16.5)", () => {
     expect(store.map((r) => r.sourceId)).toEqual(["2026-12-01", "2026-12-02"]);
   });
 
-  it("גבול 23:30 UTC (= 01:30 ישראל ב-2.12): מפתח יום חדש ונשלחת הודעה נוספת", async () => {
-    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
-    expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: true });
+  it("בין 21:00 ל-08:00 (שעות שקט) לא נוצרת הודעה, ולאחר 08:00 נשלחת הודעה נוספת של היום החדש", async () => {
+    vi.setSystemTime(new Date("2026-12-01T19:00:00Z")); // 21:00 בישראל, 1.12
+    expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: false, reason: "quiet_hours" });
+    expect(mockMessageCreate).not.toHaveBeenCalled();
 
-    vi.setSystemTime(new Date("2026-12-01T23:30:00Z")); // 01:30 בישראל, 2.12
+    vi.setSystemTime(new Date("2026-12-02T06:00:00Z")); // 08:00 בישראל, 2.12
     expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: true });
-    expect(mockSendTemplated).toHaveBeenCalledTimes(2);
+    expect(mockSendTemplated).toHaveBeenCalledTimes(1);
+    expect(store.map((r) => r.sourceId)).toEqual(["2026-12-02"]);
   });
 
   it("שעון קיץ: 23:30 ישראל ב-1.7.2026 (UTC+3) → 2026-07-01; 00:00 ב-2.7 → 2026-07-02", () => {
@@ -366,6 +372,124 @@ describe("sendDailyAdminWhatsApp — הגנת פעם ביום (16.5)", () => {
 
     expect(results.filter((r) => r.sent)).toHaveLength(1);
     expect(mockSendTemplated).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sendDailyAdminWhatsApp — שעות שקט ושבת (17.4)", () => {
+  /** מוודא שלא נגעו ב-DB ולא נשלח כלום (ההחזרה מוקדמת לפני כל גישה). */
+  function expectNoDbNoSend() {
+    expect(mockMessageFindMany).not.toHaveBeenCalled();
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    expect(mockMessageUpdateMany).not.toHaveBeenCalled();
+    expect(mockSendTemplated).not.toHaveBeenCalled();
+  }
+
+  // חורף: UTC+2 (1.12.2026 = יום שלישי). קיץ: UTC+3 (1.7.2026 = יום רביעי).
+  it.each([
+    ["חורף, שלישי 07:59 ישראל", "2026-12-01T05:59:00Z"],
+    ["חורף, שלישי 21:00 ישראל", "2026-12-01T19:00:00Z"],
+    ["חורף, שלישי 23:59 ישראל", "2026-12-01T21:59:00Z"],
+    ["קיץ, רביעי 07:59 ישראל", "2026-07-01T04:59:00Z"],
+    ["קיץ, רביעי 21:00 ישראל", "2026-07-01T18:00:00Z"],
+  ])("שעות שקט (%s) → quiet_hours, בלי DB ובלי שליחה", async (_label, iso) => {
+    const result = await sendDailyAdminWhatsApp(2, new Date(iso));
+
+    expect(result).toEqual({ sent: false, reason: "quiet_hours" });
+    expectNoDbNoSend();
+  });
+
+  it.each([
+    ["חורף, שלישי 08:00 ישראל", "2026-12-01T06:00:00Z"],
+    ["חורף, שלישי 20:59 ישראל", "2026-12-01T18:59:00Z"],
+    ["קיץ, רביעי 08:00 ישראל", "2026-07-01T05:00:00Z"],
+  ])("בתוך החלון (%s) → נשלח", async (_label, iso) => {
+    const result = await sendDailyAdminWhatsApp(2, new Date(iso));
+
+    expect(result).toEqual({ sent: true });
+    expect(mockSendTemplated).toHaveBeenCalledTimes(1);
+  });
+
+  it("שישי 10:00 ישראל (חורף, 4.12.2026) → נשלח", async () => {
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-12-04T08:00:00Z"))).toEqual({ sent: true });
+  });
+
+  it("שישי 17:59 ישראל → עדיין נשלח (לפני כניסת השבת)", async () => {
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-12-04T15:59:00Z"))).toEqual({ sent: true });
+  });
+
+  it("שישי 18:00 ישראל → shabbat, בלי DB ובלי שליחה", async () => {
+    const result = await sendDailyAdminWhatsApp(2, new Date("2026-12-04T16:00:00Z"));
+
+    expect(result).toEqual({ sent: false, reason: "shabbat" });
+    expectNoDbNoSend();
+  });
+
+  it("שישי 22:00 ישראל (שעות שקט וגם שבת) → shabbat (עדיפות לשבת)", async () => {
+    const result = await sendDailyAdminWhatsApp(2, new Date("2026-12-04T20:00:00Z"));
+
+    expect(result).toEqual({ sent: false, reason: "shabbat" });
+    expectNoDbNoSend();
+  });
+
+  it("שישי 18:00 ישראל (קיץ, 3.7.2026) → shabbat; שישי 17:59 (קיץ) → נשלח", async () => {
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-07-03T15:00:00Z"))).toEqual({
+      sent: false,
+      reason: "shabbat",
+    });
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-07-03T14:59:00Z"))).toEqual({ sent: true });
+  });
+
+  it("שבת 12:00 ישראל → shabbat, בלי DB ובלי שליחה", async () => {
+    const result = await sendDailyAdminWhatsApp(2, new Date("2026-12-05T10:00:00Z"));
+
+    expect(result).toEqual({ sent: false, reason: "shabbat" });
+    expectNoDbNoSend();
+  });
+
+  it("שבת 22:59 ישראל → shabbat", async () => {
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-12-05T20:59:00Z"))).toEqual({
+      sent: false,
+      reason: "shabbat",
+    });
+  });
+
+  it("שבת 23:30 ישראל (מוצאי שבת, שעות שקט) → quiet_hours", async () => {
+    const result = await sendDailyAdminWhatsApp(2, new Date("2026-12-05T21:30:00Z"));
+
+    expect(result).toEqual({ sent: false, reason: "quiet_hours" });
+    expectNoDbNoSend();
+  });
+
+  it("ראשון 07:59 ישראל → quiet_hours; ראשון 08:00 → נשלח פעם אחת בלבד (sourceId = מפתח ראשון)", async () => {
+    expect(await sendDailyAdminWhatsApp(2, new Date("2026-12-06T05:59:00Z"))).toEqual({
+      sent: false,
+      reason: "quiet_hours",
+    });
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+
+    const first = await sendDailyAdminWhatsApp(2, new Date("2026-12-06T06:00:00Z"));
+    const second = await sendDailyAdminWhatsApp(2, new Date("2026-12-06T06:05:00Z"));
+
+    expect(first).toEqual({ sent: true });
+    expect(second).toEqual({ sent: false, reason: "already_sent_today" });
+    expect(mockMessageCreate.mock.calls[0][0].data).toMatchObject({ sourceId: "2026-12-06" });
+    expect(mockSendTemplated).toHaveBeenCalledTimes(1);
+  });
+
+  it("בלי ארגומנט שני נשמר ההתנהגות הקודמת (הזמן הנוכחי של המערכת)", async () => {
+    vi.setSystemTime(new Date("2026-12-01T19:00:00Z")); // 21:00 בישראל
+
+    expect(await sendDailyAdminWhatsApp(2)).toEqual({ sent: false, reason: "quiet_hours" });
+  });
+
+  it("סדר בדיקות: no_tasks ו-no_recipient קודמים לשעות השקט (בלי קשר לשעה)", async () => {
+    const quiet = new Date("2026-12-01T19:00:00Z");
+
+    expect(await sendDailyAdminWhatsApp(0, quiet)).toEqual({ sent: false, reason: "no_tasks" });
+
+    mockGetRecipient.mockReturnValue(null);
+    expect(await sendDailyAdminWhatsApp(2, quiet)).toEqual({ sent: false, reason: "no_recipient" });
+    expectNoDbNoSend();
   });
 });
 
@@ -452,5 +576,116 @@ describe("sendDailyAdminWhatsApp — פרטיות בלוגים", () => {
     await Promise.all([sendDailyAdminWhatsApp(5), sendDailyAdminWhatsApp(5)]);
 
     expect(allConsoleOutput()).not.toContain(RECIPIENT_DIGITS);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════
+// 17.8 — מצב mock (D5): שורת MOCK אחת ליום; ב-real שורת MOCK לא חוסמת
+// ════════════════════════════════════════════════════════════════════════════════
+
+describe("17.8 — sendDailyAdminWhatsApp במצב mock", () => {
+  /** מדמה את sendTemplatedMessage במצב mock: ההודעה מסומנת MOCK ב-DB (כמו MockWhatsAppService). */
+  function mockLikeMockSender() {
+    mockSendTemplated.mockImplementation(async ({ messageId }: { messageId: string }) => {
+      const row = store.find((r) => r.id === messageId);
+      if (row) row.status = "MOCK";
+      return { ok: true, path: "free_text", externalId: "MOCK_1" };
+    });
+  }
+
+  it("mock: ריצה ראשונה → שורת MOCK אחת, תוצאה mock_logged (לא נשלח בפועל)", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockLikeMockSender();
+
+    const result = await sendDailyAdminWhatsApp(3);
+
+    expect(result).toEqual({ sent: false, reason: "mock_logged" });
+    expect(store).toHaveLength(1);
+    expect(store[0].status).toBe("MOCK");
+    expect(mockSendTemplated).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
+  });
+
+  it("mock: 12 קריאות באותו יום → שורת MOCK אחת בלבד (already_sent_today מ-MOCK)", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockLikeMockSender();
+
+    const reasons: Array<string | undefined> = [];
+    for (let i = 0; i < 12; i++) {
+      reasons.push((await sendDailyAdminWhatsApp(3)).reason);
+    }
+
+    expect(store).toHaveLength(1);
+    expect(mockSendTemplated).toHaveBeenCalledOnce();
+    expect(reasons[0]).toBe("mock_logged");
+    expect(reasons.slice(1).every((r) => r === "already_sent_today")).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it("mock: מקביליות (Promise.all) → שורת MOCK אחת; המפסידה נסגרת FAILED duplicate_run", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockLikeMockSender();
+
+    const results = await Promise.all([sendDailyAdminWhatsApp(3), sendDailyAdminWhatsApp(3)]);
+
+    expect(mockSendTemplated).toHaveBeenCalledOnce();
+    expect(results.filter((r) => r.reason === "mock_logged")).toHaveLength(1);
+    vi.unstubAllEnvs();
+  });
+
+  it("mock: לא מדפיס את מספר הנמען ללוג", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockLikeMockSender();
+
+    await sendDailyAdminWhatsApp(3);
+
+    const out = allConsoleOutput();
+    expect(out).not.toContain(RECIPIENT_DIGITS);
+    expect(out).not.toContain(RECIPIENT_LOCAL);
+    vi.unstubAllEnvs();
+  });
+
+  it("mock: שורת FAILED מהיום לא נספרת כשלון תקרה לפני מציאת MOCK — 2 FAILED + ריצה ראשונה → נרשמת MOCK", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    mockLikeMockSender();
+    seedRow("FAILED", "2026-12-01");
+    seedRow("FAILED", "2026-12-01");
+
+    const result = await sendDailyAdminWhatsApp(3);
+
+    expect(result).toEqual({ sent: false, reason: "mock_logged" });
+    vi.unstubAllEnvs();
+  });
+
+  it("mock→real (רגרסיה מרכזית): שורת MOCK ישנה של היום לא חוסמת שליחה אמיתית", async () => {
+    seedRow("MOCK", "2026-12-01");
+    mockSendTemplated.mockResolvedValue({ ok: true, path: "content", externalId: "SM_real" });
+
+    const result = await sendDailyAdminWhatsApp(3);
+
+    expect(result).toEqual({ sent: true });
+    expect(mockSendTemplated).toHaveBeenCalledOnce();
+    expect(store.filter((r) => r.status === "MOCK")).toHaveLength(1);
+  });
+
+  it("real: שורת MOCK בלבד לא מוכרעת כ-duplicate_run (המירוץ מתעלם מ-MOCK)", async () => {
+    seedRow("MOCK", "2026-12-01");
+    mockSendTemplated.mockResolvedValue({ ok: true, path: "content", externalId: "SM_real" });
+
+    const [a] = await Promise.all([sendDailyAdminWhatsApp(3)]);
+
+    expect(a.reason).not.toBe("duplicate_run");
+    expect(a.sent).toBe(true);
+  });
+
+  it("mock: שעות שקט → בלי DB ובלי שורה (הבדיקה נשארת לפני מצב השליחה)", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    vi.setSystemTime(new Date("2026-12-01T20:00:00Z")); // 22:00 ישראל
+
+    const result = await sendDailyAdminWhatsApp(3);
+
+    expect(result).toEqual({ sent: false, reason: "quiet_hours" });
+    expect(mockMessageCreate).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });

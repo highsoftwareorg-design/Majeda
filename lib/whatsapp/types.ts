@@ -36,6 +36,11 @@ export interface WebhookEvent {
   messageId?: string;
   /** סטטוס חדש: delivered | read | failed וכו' */
   status?: string;
+  /**
+   * קוד שגיאה מ-Twilio (`ErrorCode`, מספרי 3–6 ספרות) בעדכון סטטוס failed/undelivered.
+   * undefined אם לא נשלח או אם הערך אינו מספרי.
+   */
+  errorCode?: string;
   /** מספר הטלפון ששלח הודעה נכנסת */
   from?: string;
   /** גוף הודעה נכנסת */

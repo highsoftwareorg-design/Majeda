@@ -18,6 +18,20 @@ import { sendTemplatedMessage } from "@/lib/whatsapp/send-with-template";
 import { clientNameOrFallback } from "@/lib/whatsapp/template-values";
 import { auth } from "@/lib/auth/auth";
 
+/**
+ * כתובת האפליקציה לבניית קישור החתימה (`/sign/<token>`).
+ * סדר עדיפות: NEXT_PUBLIC_APP_URL ואז NEXT_PUBLIC_SITE_URL. ערך ריק/רווחים נחשב כחסר.
+ * סלאש סופי מוסר. אין fallback ל-localhost — אם אין כתובת מחזירים null והבקשה נכשלת.
+ */
+function resolveAppUrl(): string | null {
+  const raw =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    "";
+  const normalized = raw.replace(/\/+$/, "");
+  return normalized || null;
+}
+
 export async function POST(req: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "נדרשת התחברות" }, { status: 401 });
@@ -73,6 +87,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // כתובת האפליקציה חייבת להיות מוגדרת לפני יצירת טוקן/רשומה/הודעה —
+    // אחרת נישאר עם טוקן יתום ו-Message ללא שליחה. ללא fallback ל-localhost.
+    const appUrl = resolveAppUrl();
+    if (!appUrl) {
+      console.error(
+        "[POST /api/consent-tokens] NEXT_PUBLIC_APP_URL / NEXT_PUBLIC_SITE_URL אינם מוגדרים"
+      );
+      return NextResponse.json(
+        {
+          error:
+            "כתובת האתר (NEXT_PUBLIC_APP_URL) לא מוגדרת — לא ניתן ליצור קישור חתימה",
+        },
+        { status: 500 }
+      );
+    }
+
     // שליפת הלקוח והתבנית במקביל
     const [client, template] = await Promise.all([
       prisma.client.findUnique({ where: { id: clientId } }),
@@ -111,10 +141,6 @@ export async function POST(req: NextRequest) {
     });
 
     // שליחת הודעת WhatsApp עם קישור החתימה
-    const appUrl =
-      process.env.NEXT_PUBLIC_APP_URL ??
-      process.env.NEXT_PUBLIC_SITE_URL ??
-      "https://localhost:3000";
     const signingUrl = `${appUrl}/sign/${signingToken}`;
     const clientName =
       `${client.firstName} ${client.lastName}`.trim();
