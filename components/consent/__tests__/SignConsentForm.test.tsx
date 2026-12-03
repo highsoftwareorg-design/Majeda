@@ -57,7 +57,7 @@ function baseProps(overrides: Partial<React.ComponentProps<typeof SignConsentFor
   return {
     token: "test-token-123",
     signedConsentId: "consent-id-1",
-    clientName: "מרים כהן",
+    clientFirstName: "מרים",
     isMinor: false,
     fields: [],
     treatmentName: "הסרת שיער",
@@ -220,5 +220,37 @@ describe("SignConsentForm — נגישות axe", () => {
     );
     const results = await axe(container);
     expect(results).toHaveNoViolations();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// בדיקות — הקשחה 18.3: שם פרטי בלבד לפני חתימה
+// ---------------------------------------------------------------------------
+
+describe("SignConsentForm — צמצום PII (18.3)", () => {
+  it("מציג את השם הפרטי שהתקבל כ-clientFirstName", () => {
+    render(<SignConsentForm {...baseProps({ clientFirstName: "מרים" })} />);
+    expect(screen.getByText("מרים")).toBeInTheDocument();
+  });
+
+  it("אינו מציג שם משפחה, טלפון או תאריך לידה גם אם הועברו בזמן ריצה", () => {
+    const leaky = {
+      ...baseProps({ clientFirstName: "מרים" }),
+      lastName: "כהן",
+      phone: "0501234567",
+      birthDate: "1990-01-01",
+    } as unknown as React.ComponentProps<typeof SignConsentForm>;
+
+    const { container } = render(<SignConsentForm {...leaky} />);
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("כהן");
+    expect(text).not.toContain("0501234567");
+    expect(text).not.toContain("1990");
+  });
+
+  it("אין בתיבות הטופס ערך שם משפחה מחוץ לשדות שהמטופל/ת ממלא/ת", () => {
+    const { container } = render(<SignConsentForm {...baseProps({ clientFirstName: "מרים" })} />);
+    const inputs = Array.from(container.querySelectorAll("input"));
+    inputs.forEach((input) => expect(input.value).not.toContain("כהן"));
   });
 });

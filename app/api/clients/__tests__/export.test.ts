@@ -176,6 +176,27 @@ describe("GET /api/clients/export — משימה 10.1", () => {
     await expect(wb.xlsx.load(ab)).resolves.toBeDefined();
   });
 
+  it("XLSX: נטרול הזרקת נוסחאות — תא שמתחיל ב-= נשמר כמחרוזת עם ' ומספר הטלפון נשאר ללא שינוי (§18.7)", async () => {
+    mockAuth.mockResolvedValue(makeAdminSession());
+    mockListClients.mockResolvedValue([
+      makeFakeClient("c1", {
+        firstName: "=1+1",
+        phone: "+972501234567",
+      }),
+    ]);
+
+    const res = await GET(makeRequest("?format=xlsx"));
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await res.arrayBuffer());
+    const sheet = wb.worksheets[0];
+
+    // עמודה 1 = שם פרטי, עמודה 3 = טלפון; שורה 1 היא הכותרת
+    const firstName = sheet.getRow(2).getCell(1).value;
+    const phone = sheet.getRow(2).getCell(3).value;
+    expect(firstName).toBe("'=1+1");
+    expect(phone).toBe("+972501234567");
+  });
+
   // ─── בדיקות הרשאות ──────────────────────────────────────────────────────
 
   it("ללא session → 401", async () => {

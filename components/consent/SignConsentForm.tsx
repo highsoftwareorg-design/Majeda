@@ -27,7 +27,8 @@ interface ConsentField {
 interface SignConsentFormProps {
   token: string;
   signedConsentId: string;
-  clientName: string;
+  /** שם פרטי בלבד (הקשחה 18.3: לא נשלח שם משפחה לעמוד הציבורי לפני חתימה) */
+  clientFirstName: string;
   isMinor: boolean;
   fields: ConsentField[];
   treatmentName: string | null;
@@ -37,7 +38,7 @@ interface SignConsentFormProps {
 
 export function SignConsentForm({
   token,
-  clientName,
+  clientFirstName,
   isMinor,
   fields,
   treatmentName,
@@ -177,7 +178,7 @@ export function SignConsentForm({
         </h2>
         <div className="flex justify-between gap-2">
           <span className="text-gray-500">שם הלקוח/ה</span>
-          <span className="font-medium text-end">{clientName}</span>
+          <span className="font-medium text-end">{clientFirstName}</span>
         </div>
         {treatmentName && (
           <div className="flex justify-between gap-2">

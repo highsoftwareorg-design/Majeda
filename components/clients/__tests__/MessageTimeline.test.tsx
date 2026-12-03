@@ -143,6 +143,20 @@ describe("MessageTimeline — סוגי מקור", () => {
   });
 });
 
+describe("MessageTimeline — מחלקות לוגיות (RTL)", () => {
+  it("תג templateId משתמש ב-me-1 (לא mr-1) ואין מחלקות פיזיות בשורה", () => {
+    const { container } = render(
+      <MessageTimeline
+        messages={[makeMessage({ templateId: "appointment_reminder_24h" })]}
+      />
+    );
+    const tag = screen.getByText(/appointment_reminder_24h/);
+    expect(tag.className).toContain("me-1");
+    expect(tag.className).not.toMatch(/(^|\s)mr-1(\s|$)/);
+    expect(container.innerHTML).not.toMatch(/\b(ml|mr|pl|pr)-\d/);
+  });
+});
+
 describe("MessageTimeline — נגישות axe", () => {
   it("3 הודעות — axe ללא הפרות נגישות", async () => {
     const { container } = render(<MessageTimeline messages={THREE_MESSAGES} />);

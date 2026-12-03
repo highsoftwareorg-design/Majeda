@@ -1,8 +1,13 @@
 /**
- * ולידציה לטופס "השארת פרטים" בדף הנחיתה (משימה 2.6).
- * ולידציה בצד לקוח בלבד — ללא תלות בספריית סכמות חיצונית (zod וכו׳),
- * כדי להישאר עקבי עם שאר הפרויקט שעדיין לא כולל ספרייה כזו.
+ * ולידציה משותפת לטופס "השארת פרטים" בדף הנחיתה (משימה 2.6, הקשחה 18.4).
+ * רצה בצד לקוח (טופס הנחיתה) וגם בצד שרת (`lib/actions/contact.ts`) — ללא תלות
+ * בספריית סכמות חיצונית (zod וכו׳), כדי להישאר עקבי עם שאר הפרויקט.
  */
+
+/** מגבלות אורך (אחרי trim). חריגה נדחית — אין חיתוך שקט. */
+export const CONTACT_NAME_MAX_LENGTH = 80;
+export const CONTACT_NOTE_MAX_LENGTH = 500;
+export const CONTACT_TREATMENT_MAX_LENGTH = 80;
 
 export type ContactFormValues = {
   name: string;
@@ -10,10 +15,18 @@ export type ContactFormValues = {
   treatmentId: string;
   note: string;
   marketingConsent: boolean;
+  /**
+   * שדה honeypot נסתר (18.4). אדם אינו רואה ואינו ממלא אותו; בוטים שממלאים
+   * כל שדה ימלאו אותו. ערך לא ריק → השרת מחזיר הצלחה מדומה ללא שמירה.
+   */
+  website?: string;
 };
 
 export type ContactFormErrors = Partial<
-  Record<keyof Omit<ContactFormValues, "marketingConsent">, string>
+  Record<
+    keyof Omit<ContactFormValues, "marketingConsent" | "website">,
+    string
+  >
 >;
 
 /**
@@ -32,15 +45,28 @@ export function validateContactForm(
   values: ContactFormValues
 ): ContactFormErrors {
   const errors: ContactFormErrors = {};
+  const name = values.name.trim();
+  const note = values.note.trim();
+  const treatmentId = values.treatmentId.trim();
 
-  if (!values.name.trim()) {
+  if (!name) {
     errors.name = "נא להזין שם מלא";
+  } else if (name.length > CONTACT_NAME_MAX_LENGTH) {
+    errors.name = `השם ארוך מדי (עד ${CONTACT_NAME_MAX_LENGTH} תווים)`;
   }
 
   if (!values.phone.trim()) {
     errors.phone = "נא להזין מספר טלפון";
   } else if (!isValidIsraeliPhone(values.phone)) {
     errors.phone = "מספר טלפון לא תקין — נא להזין מספר ישראלי תקין (לדוגמה: 050-1234567)";
+  }
+
+  if (treatmentId.length > CONTACT_TREATMENT_MAX_LENGTH) {
+    errors.treatmentId = `שם הטיפול ארוך מדי (עד ${CONTACT_TREATMENT_MAX_LENGTH} תווים)`;
+  }
+
+  if (note.length > CONTACT_NOTE_MAX_LENGTH) {
+    errors.note = `ההערה ארוכה מדי (עד ${CONTACT_NOTE_MAX_LENGTH} תווים)`;
   }
 
   return errors;
@@ -62,4 +88,51 @@ export function normalizeIsraeliPhone(rawPhone: string): string {
     return `0${digitsOnly.slice(3)}`;
   }
   return digitsOnly;
+}
+
+function isPlainRecord(input: unknown): input is Record<string, unknown> {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
+}
+
+/**
+ * האם שדה ה-honeypot מולא (אחרי trim). נבדק לפני כל שאר הבדיקות בשרת,
+ * כדי שתשובת הבוט תהיה זהה להצלחה אמיתית.
+ */
+export function isHoneypotFilled(input: unknown): boolean {
+  if (!isPlainRecord(input)) return false;
+  const website = input.website;
+  return typeof website === "string" && website.trim() !== "";
+}
+
+/**
+ * מנרמל קלט לא מהימן (למשל מ-Server Action) לצורת `ContactFormValues`:
+ * כל השדות הטקסטואליים חייבים להיות מחרוזות והבוליאני חייב להיות boolean
+ * (אחרת `null`). מחרוזות נחתכות ברווחים בקצוות; **לא** נחתכות לאורך מקסימלי —
+ * החריגה נדחית על ידי `validateContactForm`.
+ */
+export function normalizeContactFormValues(input: unknown): ContactFormValues | null {
+  if (!isPlainRecord(input)) return null;
+
+  const { name, phone, treatmentId, note, marketingConsent, website } = input;
+
+  if (
+    typeof name !== "string" ||
+    typeof phone !== "string" ||
+    typeof treatmentId !== "string" ||
+    typeof note !== "string" ||
+    typeof marketingConsent !== "boolean"
+  ) {
+    return null;
+  }
+
+  if (website !== undefined && typeof website !== "string") return null;
+
+  return {
+    name: name.trim(),
+    phone: phone.trim(),
+    treatmentId: treatmentId.trim(),
+    note: note.trim(),
+    marketingConsent,
+    website: website ?? "",
+  };
 }

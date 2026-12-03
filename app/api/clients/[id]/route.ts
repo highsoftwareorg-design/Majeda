@@ -81,7 +81,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   if (body.utmTerm !== undefined) data.utmTerm = body.utmTerm;
   if (body.utmContent !== undefined) data.utmContent = body.utmContent;
   if (body.note !== undefined) data.note = body.note?.trim() || null;
-  if (body.marketingConsentChannel !== undefined) {
+  // חותמת הסכמה לשיווק מתעדכנת רק כשהערוץ באמת משתנה. שליחת הערוץ הקיים
+  // (למשל טופס שמשדר את כל השדות) אינה מאפסת את תאריך ההסכמה.
+  if (
+    body.marketingConsentChannel !== undefined &&
+    body.marketingConsentChannel !== existing.marketingConsentChannel
+  ) {
     data.marketingConsentChannel = body.marketingConsentChannel;
     data.marketingConsentAt =
       body.marketingConsentChannel !== "none" ? new Date() : null;

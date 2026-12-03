@@ -72,6 +72,13 @@ export async function mergeClients(
 
     await tx.clientTag.deleteMany({ where: { clientId: survivorId } });
 
+    // הסכמה לשיווק: משנים את הערוץ והחותמת רק אם הערך הסופי נבחר במפורש
+    // ושונה מזה של השורד. בלי ערוץ (או ערוך זהה) לא נוגעים בחותמת הקיימת,
+    // כדי שמיזוג לא יאפס את תאריך ההסכמה של השורד.
+    const consentChannelChanged =
+      resolved.marketingConsentChannel != null &&
+      resolved.marketingConsentChannel !== survivor.marketingConsentChannel;
+
     const updated = await tx.client.update({
       where: { id: survivorId },
       data: {
@@ -89,12 +96,13 @@ export async function mergeClients(
         utmTerm: resolved.utmTerm ?? undefined,
         utmContent: resolved.utmContent ?? undefined,
         note: resolved.note?.trim() || null,
-        marketingConsentChannel: resolved.marketingConsentChannel ?? undefined,
-        marketingConsentAt:
-          resolved.marketingConsentChannel &&
-          resolved.marketingConsentChannel !== "none"
-            ? new Date()
-            : null,
+        ...(consentChannelChanged
+          ? {
+              marketingConsentChannel: resolved.marketingConsentChannel,
+              marketingConsentAt:
+                resolved.marketingConsentChannel !== "none" ? new Date() : null,
+            }
+          : {}),
         requestedTreatmentId: resolved.requestedTreatmentId || undefined,
         ...(tagIds.length
           ? { tags: { create: tagIds.map((tagId) => ({ tagId })) } }

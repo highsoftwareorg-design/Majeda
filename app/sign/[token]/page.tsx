@@ -6,31 +6,50 @@
  *
  * Server Component — SSR לאימות הטוקן ולשליפת נתונים.
  * הטיפול בחתימה עצמה (שמירה, PDF, audit) — משימה 7.7.
+ *
+ * הקשחה (משימה 18.3): עמוד ציבורי שאינו מיועד לאינדוקס, ללא referrer ללא מטמון.
+ * לפני החתימה נחשף רק המינימום: שם פרטי (לא שם משפחה), תאריך לידה לחישוב
+ * `isMinor` בשרת בלבד (לא נשלח לרכיב), וטיפול/תאריך תור. לא נשלחים טלפון או מזהה לקוח/ה.
+ * כותרות HTTP (`Cache-Control`, `X-Robots-Tag`, `Referrer-Policy`) לנתיב זה מוגדרות
+ * ב-`next.config.ts` (משימה 18.9).
  */
 
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db/prisma";
 import { SignConsentForm } from "@/components/consent/SignConsentForm";
+import { isMinor } from "@/lib/consent/is-minor";
 
 interface PageProps {
   params: Promise<{ token: string }>;
 }
 
+/** כותרת ניטרלית: ללא שם לקוח/ה, כדי שלא תופיע בהיסטוריית דפדפן/תצוגות מקדימות. */
+export const metadata: Metadata = {
+  title: "חתימה על טופס הסכמה",
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: { index: false, follow: false },
+  },
+  referrer: "no-referrer",
+};
+
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function SigningPage({ params }: PageProps) {
   const { token } = await params;
 
-  // שליפת רשומת ה-SignedConsent לפי הטוקן
+  // שליפת רשומת ה-SignedConsent לפי הטוקן (צמצום PII: שם פרטי + תאריך לידה בלבד)
   const consent = await prisma.signedConsent.findUnique({
     where: { signingToken: token },
     include: {
       client: {
         select: {
           firstName: true,
-          lastName: true,
           birthDate: true,
-          phone: true,
         },
       },
       template: true,
@@ -104,23 +123,12 @@ export default async function SigningPage({ params }: PageProps) {
     );
   }
 
-  // חישוב שם לקוח/ה וגיל
-  const clientName =
-    `${consent.client.firstName} ${consent.client.lastName}`.trim();
+  // רק שם פרטי נשלח לרכיב הלקוח (ללא שם משפחה)
+  const clientFirstName = consent.client.firstName.trim();
 
-  const isMinor = (() => {
-    const bd = consent.client.birthDate;
-    if (!bd) return false;
-    const today = new Date();
-    const age =
-      today.getFullYear() -
-      bd.getFullYear() -
-      (today <
-      new Date(today.getFullYear(), bd.getMonth(), bd.getDate())
-        ? 1
-        : 0);
-    return age < 18;
-  })();
+  // אותו חישוב גיל שבשרת (lib/consent/validate-submission.ts) — משותף ב-lib/consent/is-minor.ts.
+  // רק הערך הבוליאני נשלח לרכיב; תאריך הלידה עצמו לא יוצא מהשרת.
+  const minor = isMinor(consent.client.birthDate);
 
   // שדות הטופס מה-JSON (נשמרו בתבנית)
   // JSON מ-Prisma מוחזר כ-JsonValue — ה-cast בטוח כי ConsentTemplateEditor שומר בדיוק
@@ -180,8 +188,8 @@ export default async function SigningPage({ params }: PageProps) {
         <SignConsentForm
           token={token}
           signedConsentId={consent.id}
-          clientName={clientName}
-          isMinor={isMinor}
+          clientFirstName={clientFirstName}
+          isMinor={minor}
           fields={fields}
           treatmentName={treatmentName}
           signedAt={appointmentTime}

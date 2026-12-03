@@ -8,6 +8,7 @@
  *     clientId+templateId+appointmentId — מחזיר את ה-token הקיים (אידמפוטנטי).
  *   - אחרת — יוצר SignedConsent חדש עם signingToken (UUID), תוקף 72 שעות,
  *     ושולח הודעת WhatsApp (תבנית consent_signing_link) דרך sendTemplatedMessage עם קישור החתימה.
+ *   - תבנית שאינה פעילה (isActive=false) → 409, גם במסלול הטוקן הקיים (משימה 18.8).
  *
  * הערה (פרטיות — §11): אין להדפיס ללוג מזהי לקוחות או מידע רפואי.
  */
@@ -68,6 +69,39 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // שליפת הלקוח והתבנית במקביל — לפני חיפוש ה-existing, כדי ש"תבנית פעילה בלבד"
+    // יחול גם על מסלול הטוקן הקיים (אחרת היה מוחזר קישור לתבנית שבוטלה).
+    const [client, template] = await Promise.all([
+      prisma.client.findUnique({ where: { id: clientId } }),
+      prisma.consentTemplate.findUnique({ where: { id: templateId } }),
+    ]);
+
+    if (!client) {
+      return NextResponse.json(
+        { error: "לקוח/ה לא נמצאו" },
+        { status: 404 }
+      );
+    }
+
+    if (!template) {
+      return NextResponse.json(
+        { error: "תבנית הסכמה לא נמצאה" },
+        { status: 404 }
+      );
+    }
+
+    // תבנית שבוטלה (isActive=false) — לא יוצרים קישור חתימה ולא מחזירים טוקן קיים.
+    // בדיקה "לא פעיל" (ולא "פעיל") כדי להיכשל סגור גם אם הערך חסר.
+    if (!template.isActive) {
+      return NextResponse.json(
+        {
+          error:
+            "תבנית ההסכמה אינה פעילה — לא ניתן ליצור קישור חתימה",
+        },
+        { status: 409 }
+      );
+    }
+
     // בדיקה אם קיים SignedConsent לא חתום ובתוקף לאותו שילוב
     const existing = await prisma.signedConsent.findFirst({
       where: {
@@ -100,26 +134,6 @@ export async function POST(req: NextRequest) {
             "כתובת האתר (NEXT_PUBLIC_APP_URL) לא מוגדרת — לא ניתן ליצור קישור חתימה",
         },
         { status: 500 }
-      );
-    }
-
-    // שליפת הלקוח והתבנית במקביל
-    const [client, template] = await Promise.all([
-      prisma.client.findUnique({ where: { id: clientId } }),
-      prisma.consentTemplate.findUnique({ where: { id: templateId } }),
-    ]);
-
-    if (!client) {
-      return NextResponse.json(
-        { error: "לקוח/ה לא נמצאו" },
-        { status: 404 }
-      );
-    }
-
-    if (!template) {
-      return NextResponse.json(
-        { error: "תבנית הסכמה לא נמצאה" },
-        { status: 404 }
       );
     }
 

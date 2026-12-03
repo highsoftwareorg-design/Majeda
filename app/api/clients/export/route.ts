@@ -22,6 +22,7 @@ import {
   buildCsv,
   csvResponse,
   formatIsraelDate,
+  neutralizeCell,
   xlsxResponse,
 } from "@/lib/exports/csv";
 
@@ -263,7 +264,8 @@ export async function GET(request: Request) {
   }));
   sheet.getRow(1).font = { bold: true };
   for (const row of rows) {
-    sheet.addRow(row);
+    // נטרול הזרקת נוסחאות (§18.7); הערך ב-DB אינו משתנה.
+    sheet.addRow(row.map((cell) => neutralizeCell(cell)));
   }
 
   const buffer = await workbook.xlsx.writeBuffer();

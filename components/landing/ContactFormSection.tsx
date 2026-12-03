@@ -10,6 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   validateContactForm,
   isContactFormValid,
+  CONTACT_NAME_MAX_LENGTH,
+  CONTACT_NOTE_MAX_LENGTH,
   type ContactFormErrors,
   type ContactFormValues,
 } from "@/lib/validations/contact";
@@ -35,6 +37,7 @@ const INITIAL_VALUES: ContactFormValues = {
   treatmentId: "",
   note: "",
   marketingConsent: false,
+  website: "",
 };
 
 /*
@@ -177,6 +180,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               type="text"
               autoComplete="name"
               value={values.name}
+              maxLength={CONTACT_NAME_MAX_LENGTH}
               aria-required="true"
               aria-invalid={Boolean(errors.name)}
               aria-describedby={errors.name ? `${nameId}-error` : undefined}
@@ -259,6 +263,11 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                 className="pointer-events-none absolute inset-y-0 end-4 my-auto size-4 text-gold"
               />
             </div>
+            {errors.treatmentId && (
+              <p id={`${treatmentId}-error`} className={FIELD_ERROR_CLASS}>
+                {errors.treatmentId}
+              </p>
+            )}
           </div>
 
           <div data-contact-form-field className="flex min-w-0 flex-col gap-2.5 sm:col-span-2">
@@ -269,6 +278,9 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               id={noteId}
               name="note"
               value={values.note}
+              maxLength={CONTACT_NOTE_MAX_LENGTH}
+              aria-invalid={Boolean(errors.note)}
+              aria-describedby={errors.note ? `${noteId}-error` : undefined}
               onChange={(event) =>
                 setValues((prev) => ({ ...prev, note: event.target.value }))
               }
@@ -276,6 +288,11 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               placeholder="יש לנו משהו שחשוב שנדע? נשמח לשמוע"
               rows={3}
             />
+            {errors.note && (
+              <p id={`${noteId}-error`} className={FIELD_ERROR_CLASS}>
+                {errors.note}
+              </p>
+            )}
           </div>
 
           {/*
@@ -334,6 +351,24 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               <span>{submitError}</span>
             </p>
           )}
+
+          {/*
+            honeypot (18.4): שדה נסתר מהאדם — מוסתר חזותית (sr-only, לא display:none), מחוץ לזרימת
+            הטאבים, ללא תווית ו-aria-hidden. בוט שממלא אותו מקבל מהשרת הצלחה מדומה בלי שמירה.
+          */}
+          <div className="sr-only">
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              value={values.website ?? ""}
+              onChange={(event) =>
+                setValues((prev) => ({ ...prev, website: event.target.value }))
+              }
+            />
+          </div>
 
           {/* TODO: שילוב reCAPTCHA לפני שליחה בפועל (דורש מפתח חיצוני — מחוץ לתחום משימה 2.6). */}
           <Button

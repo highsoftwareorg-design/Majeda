@@ -13,7 +13,7 @@
  * 2. מאומת אך SignedConsent לא נמצא → 404.
  * 3. pdfStorageKey הוא null → 404 עם הודעה בעברית.
  * 4. pdfStorageKey הוא "mock-storage-key" → 404 עם הודעה בעברית.
- * 5. pdfStorageKey הוא URL מלא (http/https) → 302 הפניה ישירה ל-URL (ללא getSignedUrl).
+ * 5. pdfStorageKey הוא URL מלא (http/https, legacy) → מפתח נגזר → presigned (18.6); אין הפניה ל-URL המקורי.
  * 6. pdfStorageKey הוא מפתח R2 גולמי → 302 הפניה ל-presigned URL (getSignedUrl נקרא).
  * 7. R2 לא מוגדר (חסרים creds) → 500 עם הודעה בעברית, ללא קריסה.
  * 8. כל התגובות נושאות Cache-Control: private, no-store.
@@ -194,27 +194,76 @@ describe("GET /api/consent-tokens/[id]/pdf — משימה 11.12", () => {
   });
 
   // ---- בדיקה 5: pdfStorageKey הוא URL מלא → 302 הפניה ישירה ----
-  it("pdfStorageKey הוא URL מלא (https) → 302 הפניה ישירה ל-URL, ללא getSignedUrl", async () => {
+  it("pdfStorageKey הוא URL מלא (https, legacy) → מפתח נגזר ו-presigned; לא מפנה ל-URL המקורי", async () => {
     const publicUrl = "https://cdn.example.com/consents/client-1/sc-1.pdf";
     mockFindUnique.mockResolvedValue({ id: "sc-1", pdfStorageKey: publicUrl });
 
     const res = await callGet("sc-1");
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(publicUrl);
+    expect(res.headers.get("Location")).toBe(PRESIGNED_URL);
+    expect(res.headers.get("Location")).not.toBe(publicUrl);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
-    // legacy URL — לא חותמים מחדש
-    expect(mockGetSignedUrl).not.toHaveBeenCalled();
+    expect(mockGetSignedUrl).toHaveBeenCalledOnce();
+    const [, command] = mockGetSignedUrl.mock.calls[0];
+    expect((command as { input: Record<string, unknown> }).input.Key).toBe(
+      "consents/client-1/sc-1.pdf"
+    );
   });
 
-  it("pdfStorageKey הוא URL מלא (http) → 302 הפניה ישירה", async () => {
+  it("pdfStorageKey הוא URL מלא (http, legacy) → מפתח נגזר ו-presigned", async () => {
     const publicUrl = "http://cdn.example.com/consents/client-1/sc-1.pdf";
     mockFindUnique.mockResolvedValue({ id: "sc-1", pdfStorageKey: publicUrl });
 
     const res = await callGet("sc-1");
 
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toBe(publicUrl);
+    expect(res.headers.get("Location")).toBe(PRESIGNED_URL);
+    expect(mockGetSignedUrl).toHaveBeenCalledOnce();
+  });
+
+  it("URL legacy עם CLOUDFLARE_R2_PUBLIC_URL מוגדר → נגזר מהקידומת → presigned", async () => {
+    process.env.CLOUDFLARE_R2_PUBLIC_URL = "https://files.example.com/base/";
+    mockFindUnique.mockResolvedValue({
+      id: "sc-1",
+      pdfStorageKey: "https://files.example.com/base/consents/client-1/sc-1.pdf",
+    });
+
+    const res = await callGet("sc-1");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(PRESIGNED_URL);
+    const [, command] = mockGetSignedUrl.mock.calls[0];
+    expect((command as { input: Record<string, unknown> }).input.Key).toBe(
+      "consents/client-1/sc-1.pdf"
+    );
+  });
+
+  it("URL legacy שלא ניתן לגזור ממנו מפתח (ללא consents/) → 404 בעברית, בלי presign ובלי הפניה", async () => {
+    mockFindUnique.mockResolvedValue({
+      id: "sc-1",
+      pdfStorageKey: "https://cdn.example.com/files/other.pdf",
+    });
+
+    const res = await callGet("sc-1");
+
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("לא נשמר קובץ PDF עבור טופס זה");
+    expect(res.headers.get("Location")).toBeNull();
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(mockGetSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it("URL legacy עם מעבר תיקיות (..) → 404 בלי presign", async () => {
+    mockFindUnique.mockResolvedValue({
+      id: "sc-1",
+      pdfStorageKey: "https://cdn.example.com/consents/%2e%2e/secret.pdf",
+    });
+
+    const res = await callGet("sc-1");
+
+    expect(res.status).toBe(404);
     expect(mockGetSignedUrl).not.toHaveBeenCalled();
   });
 

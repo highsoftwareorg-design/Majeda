@@ -5,6 +5,7 @@
  *
  * אבטחה (§11): נדרשת התחברות (Auth.js). ה-PDF נשמר ב-R2 בבאקט פרטי, ו-pdfStorageKey הוא מפתח גולמי.
  * התשובה היא הפניה (302) ל-presigned GET URL קצר-חיים (60 שניות). אין שמירת URL ציבורי.
+ * שורות legacy עם URL ציבורי מלא נגזרות למפתח (`lib/consent/r2-key.ts`) ומקבלות אותו presign; לא מפנים ל-URL המקורי (18.6).
  * ה-route לא מקבל מפתח מהמשתמש — המפתח נשלף מ-DB בלבד.
  */
 
@@ -15,6 +16,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { auth } from '@/lib/auth/auth';
 import { prisma } from '@/lib/db/prisma';
 import { getR2Client, getR2Bucket, hasR2Credentials } from '@/lib/consent/r2';
+import { deriveR2Key } from '@/lib/consent/r2-key';
 
 /** תוקף ה-presigned URL בשניות. */
 const PRESIGN_TTL_SECONDS = 60;
@@ -61,12 +63,14 @@ export async function GET(
       );
     }
 
-    // ─── מפתח/URL ציבורי קיים (מקרה legacy) — הפניה ישירה ─────────────────
-    if (/^https?:\/\//i.test(storageKey)) {
-      return NextResponse.redirect(storageKey, {
-        status: 302,
-        headers: NO_CACHE_HEADERS,
-      });
+    // ─── גזירת מפתח R2 גולמי (גם משורות legacy שמכילות URL ציבורי) ─────────
+    // לעולם לא מפנים ישירות ל-URL השמור: אם לא ניתן לגזור מפתח בטוח — 404 בלי לחשוף את הערך.
+    const key = deriveR2Key(storageKey, process.env.CLOUDFLARE_R2_PUBLIC_URL);
+    if (!key) {
+      return NextResponse.json(
+        { error: 'לא נשמר קובץ PDF עבור טופס זה' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
     // ─── מפתח R2 גולמי — presigned GET קצר-חיים ────────────────────────────
@@ -85,7 +89,7 @@ export async function GET(
       client,
       new GetObjectCommand({
         Bucket: getR2Bucket(),
-        Key: storageKey,
+        Key: key,
         ResponseContentType: 'application/pdf',
         ResponseContentDisposition: `inline; filename="consent-${consent.id}.pdf"`,
       }),

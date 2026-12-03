@@ -3,6 +3,7 @@
  *
  * במצב פיתוח (ללא CLOUDFLARE_R2_ACCOUNT_ID) — מדלג על אחסון ומחזיר מפתח דמה.
  * בסביבת ייצור — שומר ב-R2 ומעדכן את שדה pdfStorageKey ב-SignedConsent.
+ * ב-pdfStorageKey נשמר תמיד מפתח R2 גולמי (`consents/<clientId>/<id>.pdf`), לעולם לא URL ציבורי (משימה 18.6).
  */
 
 import { PutObjectCommand } from '@aws-sdk/client-s3';
@@ -41,13 +42,11 @@ export async function saveConsentPdf(signedConsentId: string): Promise<string> {
     })
   );
 
-  const publicBase = process.env.CLOUDFLARE_R2_PUBLIC_URL?.replace(/\/$/, '');
-  const url = publicBase ? `${publicBase}/${key}` : key;
-
+  // שומרים תמיד את המפתח הגולמי (ללא URL ציבורי, משימה 18.6). ההורדה נעשית דרך presigned URL.
   await prisma.signedConsent.update({
     where: { id: signedConsentId },
-    data: { pdfStorageKey: url },
+    data: { pdfStorageKey: key },
   });
 
-  return url;
+  return key;
 }

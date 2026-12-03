@@ -48,7 +48,7 @@ const CHANNEL_LABELS: Record<string, string> = {
 export function MessageTimeline({ messages }: MessageTimelineProps) {
   if (messages.length === 0) {
     return (
-      <p className="text-sm text-gray-500 text-right py-3">
+      <p className="text-sm text-gray-500 text-start py-3">
         אין הודעות ללקוח זה
       </p>
     );
@@ -83,14 +83,14 @@ export function MessageTimeline({ messages }: MessageTimelineProps) {
             className="flex items-center justify-between gap-3 p-3 border border-gray-200 rounded-lg bg-white"
           >
             {/* מידע שמאלי (RTL: אנחנו ב-dir=rtl, אז "שמאלי" הוא בתחילת הרצף) */}
-            <div className="flex flex-col text-right min-w-0">
+            <div className="flex flex-col text-start min-w-0">
               <span className="text-sm font-medium text-charcoal truncate">
                 {sourceLabel}
               </span>
               <span className="text-xs text-gray-500 mt-0.5">
                 {channelLabel}
                 {msg.templateId && (
-                  <span className="mr-1 text-gray-400">· {msg.templateId}</span>
+                  <span className="me-1 text-gray-400">· {msg.templateId}</span>
                 )}
               </span>
             </div>
