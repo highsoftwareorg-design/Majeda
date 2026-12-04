@@ -106,6 +106,21 @@ function mapSendError(err: unknown): { errorCode?: string; errorMessage: string 
   };
 }
 
+/**
+ * ממיר מספר יעד לפורמט E.164 (+972…) לפני השליחה ל-Twilio. מקבל פורמט מקומי ישראלי
+ * (0501234567), 972…, 00972… או כבר +972…, עם/בלי קידומת `whatsapp:` ומפרידים.
+ * פורמט לא מוכר מוחזר כמות שהוא (Twilio ידחה אותו בקוד ברור).
+ */
+export function toWhatsAppE164(raw: string): string {
+  const stripped = raw.trim().replace(/^whatsapp:/i, "");
+  const digits = stripped.replace(/\D/g, "");
+  if (stripped.startsWith("+")) return `+${digits}`;
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  if (digits.startsWith("972")) return `+${digits}`;
+  if (digits.startsWith("0")) return `+972${digits.slice(1)}`;
+  return stripped;
+}
+
 function getTwilioClient() {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
@@ -130,7 +145,9 @@ export class TwilioWhatsAppService implements WhatsAppService {
     }
 
     const fromAddress = from.startsWith("whatsapp:") ? from : `whatsapp:${from}`;
-    const toAddress = to.startsWith("whatsapp:") ? to : `whatsapp:${to}`;
+    // טלפונים נשמרים במערכת בפורמט מקומי (0501234567); Twilio דורש E.164 (+972501234567)
+    // אחרת מחזיר 21211 ("Invalid 'To' Phone Number").
+    const toAddress = `whatsapp:${toWhatsAppE164(to)}`;
 
     // מסלול ללא contentSid (התנהגות קיימת): גוף טקסט חופשי או החלפת משתנים בתוך שם התבנית
     // split/join ולא RegExp: מפתחות Content API הם "1".."n", ו-`new RegExp("{1}")` זורק

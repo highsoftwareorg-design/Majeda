@@ -55,6 +55,7 @@ import {
   buildContentVariables,
   ContentVariablesError,
   describeTwilioError,
+  toWhatsAppE164,
 } from "@/lib/whatsapp/twilio";
 
 // --- בדיקות MockWhatsAppService ---
@@ -409,6 +410,30 @@ describe("TwilioWhatsAppService — Content API (14.4)", () => {
     expect(typeof arg.contentVariables).toBe("string");
     expect(arg).not.toHaveProperty("body");
     expect(result.externalId).toBe("SM_CONTENT_1");
+  });
+
+  it("רגרסיה (פרודקשן, Twilio 21211): טלפון מקומי 05X נשלח ל-Twilio כ-E.164", async () => {
+    const service = new TwilioWhatsAppService();
+    await service.sendTemplate({
+      to: "0501234567",
+      templateName: "appointment_confirmation",
+      variables: { "1": "דנה" },
+      messageId: "msg-c",
+      contentSid: "HX1234567890abcdef",
+      contentVariables: { "1": "דנה" },
+    });
+    const arg = mockTwilioCreate.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg.to).toBe("whatsapp:+972501234567");
+  });
+
+  it("toWhatsAppE164: כל הפורמטים הישראליים מומרים; E.164 לא משתנה (idempotent)", () => {
+    expect(toWhatsAppE164("0501234567")).toBe("+972501234567");
+    expect(toWhatsAppE164("050-123-4567")).toBe("+972501234567");
+    expect(toWhatsAppE164("972501234567")).toBe("+972501234567");
+    expect(toWhatsAppE164("00972501234567")).toBe("+972501234567");
+    expect(toWhatsAppE164("+972501234567")).toBe("+972501234567");
+    expect(toWhatsAppE164("whatsapp:+972501234567")).toBe("+972501234567");
+    expect(toWhatsAppE164("+1 415 523 8886")).toBe("+14155238886");
   });
 
   it("רגרסיה (פרודקשן): variables עם מפתחות מספריים \"1\"..\"n\" כמו ב-send-with-template — לא זורק SyntaxError", async () => {
