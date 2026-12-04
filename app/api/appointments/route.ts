@@ -14,7 +14,6 @@ import {
   createAppointment,
   checkAppointmentConflict,
 } from "@/lib/db/appointments";
-import { getClinicSettings } from "@/lib/db/clinicSettings";
 import { sendAppointmentConfirmation } from "@/lib/whatsapp/notifications";
 
 /**
@@ -157,19 +156,9 @@ export async function POST(request: Request) {
     );
   }
 
-  // ולידציה מול שעות פעילות המרפאה (FR-AP-05, משימה 5.7)
-  const clinicSettings = await getClinicSettings();
-  const openMins = clinicSettings.openHour * 60;
-  const closeMins = clinicSettings.closeHour * 60;
-  const startMins = startTime.getHours() * 60 + startTime.getMinutes();
-  const endMins = endTime.getHours() * 60 + endTime.getMinutes();
-
-  if (startMins < openMins || endMins > closeMins) {
-    return NextResponse.json(
-      { error: "מחוץ לשעות פעילות" },
-      { status: 409 }
-    );
-  }
+  // החלטת הבעלים (2026-12-04): אין הגבלת שעות פעילות לאדמין בקביעת תור. הבדיקה מול
+  // ClinicSettings (FR-AP-05, משימה 5.7) הוסרה: היא גם דחתה תורי בוקר בשרת UTC (getHours()).
+  // שעות ההגדרות משמשות רק לטווח התצוגה של היומן.
 
   try {
     // בדיקת חפיפה לפני יצירת התור (FR-AP-03)

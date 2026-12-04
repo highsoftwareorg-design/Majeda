@@ -1,12 +1,10 @@
 /**
- * בדיקות ולידציית שעות פעילות מרפאה ב-POST /api/appointments — משימה 5.7 (FR-AP-05).
+ * POST /api/appointments — אין הגבלת שעות פעילות לאדמין (החלטת הבעלים, 2026-12-04).
+ * הבדיקה הקודמת מול ClinicSettings (משימה 5.7, FR-AP-05) הוסרה; שעות ההגדרות משמשות רק לתצוגת היומן.
  *
- * המוק של getClinicSettings מוחזר עם openHour=9 / closeHour=19 לכל הבדיקות בקובץ זה
- * כך שניתן לבדוק גבולות שונים מברירות המחדל (8/21).
- *
- *  1. startTime לפני שעת הפתיחה → 409 "מחוץ לשעות פעילות"
- *  2. endTime אחרי שעת הסגירה  → 409 "מחוץ לשעות פעילות"
- *  3. תור תקין בתוך שעות הפעילות → 201
+ *  1. תור לפני שעת הפתיחה שבהגדרות (09:00) → 201
+ *  2. תור שמסתיים אחרי שעת הסגירה שבהגדרות (19:00) → 201
+ *  3. תור בתוך השעות → 201
  *
  * הרצה: `npx vitest run --reporter=verbose app/api/appointments/__tests__/appointments-clinic-hours.test.ts`
  */
@@ -113,16 +111,16 @@ const CLINIC_HOURS_9_19 = {
 // POST /api/appointments — ולידציה מול שעות פעילות מרפאה
 // ===================================================================
 
-describe("POST /api/appointments — startTime לפני שעת פתיחה 09:00 (UTC+2 ישראל)", () => {
+describe("POST /api/appointments — תור לפני שעת הפתיחה שבהגדרות (09:00)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetClinicSettings.mockResolvedValue(CLINIC_HOURS_9_19);
+    mockCreateAppointment.mockResolvedValue(MOCK_APPOINTMENT);
     mockCheckAppointmentConflict.mockResolvedValue({ hasConflict: false, conflictType: null });
   });
 
-  it("מחזיר 409 עם 'מחוץ לשעות פעילות' כש-startTime לפני פתיחה 09:00 שעון ישראל", async () => {
-    // הגדרות מרפאה: פתיחה 09:00. השרת משתמש ב-getHours() (שעון מקומי — UTC+2 ישראל בחורף).
-    // UTC 06:00 = 08:00 ישראל = לפני פתיחה 09:00.
+  it("מקבל תור שמתחיל לפני שעת הפתיחה שבהגדרות — אין הגבלת שעות לאדמין", async () => {
+    // UTC 06:00 = 08:00 ישראל = לפני הפתיחה 09:00 שבהגדרות; התור נקלט.
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
@@ -133,22 +131,21 @@ describe("POST /api/appointments — startTime לפני שעת פתיחה 09:00 
 
     const res = await POST(req);
 
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.error).toMatch(/מחוץ לשעות פעילות/);
-    expect(mockCreateAppointment).not.toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    expect(mockCreateAppointment).toHaveBeenCalledOnce();
   });
 });
 
-describe("POST /api/appointments — endTime אחרי שעת סגירה (19:00)", () => {
+describe("POST /api/appointments — תור שמסתיים אחרי שעת הסגירה שבהגדרות (19:00)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetClinicSettings.mockResolvedValue(CLINIC_HOURS_9_19);
+    mockCreateAppointment.mockResolvedValue(MOCK_APPOINTMENT);
     mockCheckAppointmentConflict.mockResolvedValue({ hasConflict: false, conflictType: null });
   });
 
-  it("מחזיר 409 עם 'מחוץ לשעות פעילות' כש-endTime ב-20:00 (אחרי סגירה 19:00)", async () => {
-    // start 10:00, end 20:00 — endTime אחרי סגירה
+  it("מקבל תור שמסתיים אחרי הסגירה שבהגדרות (22:00 שעון ישראל)", async () => {
+    // UTC 10:00–20:00 = 12:00–22:00 ישראל (חורף), אחרי הסגירה 19:00 שבהגדרות; התור נקלט.
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
@@ -159,10 +156,8 @@ describe("POST /api/appointments — endTime אחרי שעת סגירה (19:00)"
 
     const res = await POST(req);
 
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.error).toMatch(/מחוץ לשעות פעילות/);
-    expect(mockCreateAppointment).not.toHaveBeenCalled();
+    expect(res.status).toBe(201);
+    expect(mockCreateAppointment).toHaveBeenCalledOnce();
   });
 });
 
@@ -189,6 +184,22 @@ describe("POST /api/appointments — תור תקין בתוך שעות פעיל�
     const body = await res.json();
     expect(body.appointment).toBeDefined();
     expect(body.appointment.id).toBe("appt-hours-1");
+    expect(mockCreateAppointment).toHaveBeenCalledOnce();
+  });
+
+  it("רגרסיה (שרת UTC): תור 09:00–10:00 שעון ישראל נקלט כשהמרפאה נפתחת ב-09:00", async () => {
+    // 07:00Z = 09:00 ישראל (חורף). לפני התיקון getHours() בשרת UTC החזיר 7 ודחה את התור.
+    const req = makePostRequest({
+      clientId: "client-1",
+      therapist: "מג'ידה",
+      startTime: "2026-12-03T07:00:00.000Z",
+      endTime: "2026-12-03T08:00:00.000Z",
+      treatmentId: "treatment-1",
+    });
+
+    const res = await POST(req);
+
+    expect(res.status).toBe(201);
     expect(mockCreateAppointment).toHaveBeenCalledOnce();
   });
 });
