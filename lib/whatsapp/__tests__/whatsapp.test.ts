@@ -411,6 +411,36 @@ describe("TwilioWhatsAppService — Content API (14.4)", () => {
     expect(result.externalId).toBe("SM_CONTENT_1");
   });
 
+  it("רגרסיה (פרודקשן): variables עם מפתחות מספריים \"1\"..\"n\" כמו ב-send-with-template — לא זורק SyntaxError", async () => {
+    // new RegExp("{1}") זרק "Nothing to repeat" ושבר כל שליחה דרך תבנית (send_error בפרודקשן).
+    const service = new TwilioWhatsAppService();
+    const vars = { "1": "דנה", "2": "פילינג כימי", "3": "רביעי 25/11", "4": "10:30", "5": "כתובת" };
+    const result = await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "appointment_confirmation",
+      variables: vars,
+      messageId: "msg-c",
+      contentSid: "HX1234567890abcdef",
+      contentVariables: vars,
+    });
+
+    expect(mockTwilioCreate).toHaveBeenCalledTimes(1);
+    expect(result.externalId).toBe("SM_CONTENT_1");
+  });
+
+  it("רגרסיה: mock עם variables מספריים \"1\"..\"n\" (ללא freeTextBody) — לא זורק", async () => {
+    const service = new MockWhatsAppService();
+    const result = await service.sendTemplate({
+      to: "+972501234567",
+      templateName: "appointment_confirmation",
+      variables: { "1": "דנה", "2": "טיפול" },
+      messageId: "msg-c",
+      contentSid: "HX1234567890abcdef",
+      contentVariables: { "1": "דנה", "2": "טיפול" },
+    });
+    expect(result.externalId).toMatch(/^MOCK_/);
+  });
+
   it("(2) ללא contentSid — התנהגות קיימת: body בלבד, ללא contentSid/contentVariables", async () => {
     const service = new TwilioWhatsAppService();
     await service.sendTemplate({

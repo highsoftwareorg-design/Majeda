@@ -133,8 +133,10 @@ export class TwilioWhatsAppService implements WhatsAppService {
     const toAddress = to.startsWith("whatsapp:") ? to : `whatsapp:${to}`;
 
     // מסלול ללא contentSid (התנהגות קיימת): גוף טקסט חופשי או החלפת משתנים בתוך שם התבנית
+    // split/join ולא RegExp: מפתחות Content API הם "1".."n", ו-`new RegExp("{1}")` זורק
+    // SyntaxError ("Nothing to repeat") — זה שבר כל שליחה דרך תבנית בפרודקשן.
     const legacyBody = Object.entries(variables).reduce(
-      (acc, [key, value]) => acc.replace(new RegExp(`\{${key}\}`, "g"), value),
+      (acc, [key, value]) => acc.split(`{${key}}`).join(value),
       templateName
     );
     const body = freeTextBody ?? legacyBody;

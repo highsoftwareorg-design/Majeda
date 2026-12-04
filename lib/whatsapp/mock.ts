@@ -23,7 +23,8 @@ export class MockWhatsAppService implements WhatsAppService {
     const composedBody =
       freeTextBody ??
       Object.entries(variables).reduce(
-        (body, [key, value]) => body.replace(new RegExp(`\{${key}\}`, "g"), value),
+        // split/join ולא RegExp: מפתחות "1".."n" גורמים ל-SyntaxError ב-`new RegExp("{1}")`
+        (body, [key, value]) => body.split(`{${key}}`).join(value),
         `[תבנית: ${templateName}]`
       );
 
