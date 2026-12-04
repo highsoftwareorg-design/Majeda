@@ -160,7 +160,7 @@ export const TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
     category: "UTILITY",
     language: "he",
     twilioType: "twilio/text",
-    body: `שלום, התקבלה פנייה חדשה מטופס יצירת הקשר באתר MAJIDA Beauté Center. שם הפונה: {{1}}. טלפון: {{2}}. טיפול מבוקש: {{3}}. הערה: {{4}}. מומלץ ליצור קשר בהקדם.`,
+    body: `שלום, התקבלה פנייה חדשה דרך האתר של MAJIDA Beauté Center. שם: {{1}}. טלפון: {{2}}. טיפול מבוקש: {{3}}. הערה: {{4}}. נא ליצור קשר עם הפונה בהקדם. המשך יום נעים.`,
     variableMap: ["leadName", "leadPhone", "leadTreatment", "leadNote"],
     examples: {
       "1": "דנה לוי",

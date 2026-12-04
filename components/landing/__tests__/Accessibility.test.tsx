@@ -139,7 +139,6 @@ async function renderLandingPage() {
       <LandingMotion />
       <Hero />
       {treatments}
-      <TestimonialsSection />
       <SectionDivider />
       <AboutSection />
       {contactForm}

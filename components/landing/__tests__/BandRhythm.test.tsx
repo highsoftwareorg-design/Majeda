@@ -28,7 +28,6 @@ vi.mock("@/lib/db/treatments", () => ({
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
-import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
@@ -46,7 +45,6 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const PAGE_ORDER = [
   "Hero",
   "TreatmentMenuSection",
-  "TestimonialsSection",
   "SectionDivider",
   "AboutSection",
   "ContactFormSectionContainer",
@@ -62,7 +60,6 @@ async function renderLandingPage() {
       <LandingMotion />
       <Hero />
       <TreatmentMenuSection />
-      <TestimonialsSection />
       <SectionDivider />
       <AboutSection />
       {contactForm}
@@ -94,17 +91,15 @@ describe("2.21 — light/dark band rhythm", () => {
     expect(order).toEqual(PAGE_ORDER);
   });
 
-  it("has ≥3 light bands, alternates with dark bands, and no two adjacent bands share a shade", async () => {
+  it("has ≥2 light bands, alternates with dark bands, and no two adjacent bands share a shade", async () => {
     const { container } = await renderLandingPage();
     const bands = Array.from(container.querySelectorAll("main > [data-band]"));
     const tones = bands.map((b) => b.getAttribute("data-band-tone"));
-    // סמיכות champagne -> sand (טיפולים -> המלצות) היא מכוונת: לאחר הסרת "לפני/אחרי" שתי הרצועות
-    // הבהירות צמודות. הטונים שונים (champagne מול sand), ולכן כלל "אין טונים זהים צמודים" נשמר
-    // ללא החלשה. ראו OPEN-20.1 ב-PLAN.md.
+    // סקשן ההמלצות מוסתר מהדף (לבקשת הבעלים, עד להמלצות אמיתיות ומאושרות). ללא ההמלצות,
+    // הרצועות הבהירות הן טיפולים (champagne) ואודות (porcelain) בלבד — המפריד (image) מפריד ביניהן.
     expect(tones).toEqual([
       "ink", // Hero
       "champagne", // טיפולים
-      "sand", // המלצות
       "image", // מפריד
       "porcelain", // אודות
       "ink", // טופס
@@ -113,7 +108,8 @@ describe("2.21 — light/dark band rhythm", () => {
     ]);
 
     const kinds = bands.map((b) => b.getAttribute("data-band"));
-    expect(kinds.filter((k) => k === "light").length).toBeGreaterThanOrEqual(3);
+    // הסף ירד מ-3 ל-2: סקשן ההמלצות מוסתר מהדף (אין המלצות אמיתיות). יש להחזיר ל-3 עם החזרתו.
+    expect(kinds.filter((k) => k === "light").length).toBeGreaterThanOrEqual(2);
     expect(kinds.filter((k) => k === "image").length).toBeLessThanOrEqual(2);
 
     for (let i = 1; i < tones.length; i++) {

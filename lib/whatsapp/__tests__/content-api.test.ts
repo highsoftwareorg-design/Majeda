@@ -102,7 +102,7 @@ afterEach(() => {
 describe("buildContentPayload / createContentTemplate", () => {
   it("24h: quick-reply עם body וכפתורים, variables לכל {{n}}, שפה he", () => {
     const payload = buildContentPayload(def24h);
-    expect(payload.friendlyName).toBe("appointment_reminder_24h");
+    expect(payload.friendly_name).toBe("appointment_reminder_24h");
     expect(payload.language).toBe("he");
     expect(Object.keys(payload.variables).sort()).toEqual(["1", "2", "3", "4", "5"]);
     expect(payload.types).toEqual({
@@ -129,7 +129,7 @@ describe("buildContentPayload / createContentTemplate", () => {
     expect(mockContentCreate).toHaveBeenCalledTimes(1);
     const sent = mockContentCreate.mock.calls[0][0];
     expect(sent.language).toBe("he");
-    expect(sent.friendlyName).toBe("appointment_reminder_24h");
+    expect(sent.friendly_name).toBe("appointment_reminder_24h");
     expect(sent.types["twilio/quick-reply"].body).toBe(def24h.body);
   });
 

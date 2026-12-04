@@ -19,7 +19,6 @@ vi.mock("@/lib/db/treatments", () => ({ getTreatments: () => getTreatmentsMock()
 
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
-import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
@@ -56,7 +55,6 @@ async function renderPageWithWidget() {
       <LandingMotion />
       <Hero />
       {treatments}
-      <TestimonialsSection />
       <SectionDivider />
       <AboutSection />
       {form}
@@ -117,7 +115,8 @@ describe("2.21 (tester) — light-band tokens beyond body text", () => {
   it("light bands never use light-gold borders/outlines/rings/icons (gold, gold-light, gold-antique < 3.2:1 there)", async () => {
     const { container } = await renderPageWithWidget();
     const bands = container.querySelectorAll('main > [data-band="light"]');
-    expect(bands.length).toBeGreaterThanOrEqual(3);
+    // הסף ירד מ-3 ל-2: סקשן ההמלצות מוסתר מהדף. יש להחזיר ל-3 עם החזרתו.
+    expect(bands.length).toBeGreaterThanOrEqual(2);
     const bad = /(^|\s)(?:[a-z-]+:)*(?:border(?:-[setbxy])?|outline|ring|text|fill|stroke|divide)-(gold|gold-light|gold-antique)(?:\/\d+)?(?=\s|$)/;
     for (const band of bands) {
       band.querySelectorAll("[class]").forEach((el) => {

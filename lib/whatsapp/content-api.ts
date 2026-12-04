@@ -35,7 +35,8 @@ export type ApprovalStatus =
 
 /** גוף הבקשה כפי ש-Content API מצפה ל-JSON (מפתחות "twilio/text" וכו'). */
 export interface ContentCreatePayload {
-  friendlyName: string;
+  /** שם התבנית בקונסולת Twilio. שם השדה ב-JSON של Content API הוא snake_case (`friendly_name`). */
+  friendly_name: string;
   language: string;
   variables: Record<string, string>;
   types: Record<string, unknown>;
@@ -74,7 +75,7 @@ export function buildContentPayload(def: TemplateDefinition): ContentCreatePaylo
           },
         };
   return {
-    friendlyName: def.name,
+    friendly_name: def.name,
     language: def.language,
     variables: { ...def.examples },
     types,

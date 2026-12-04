@@ -23,10 +23,14 @@ describe("ContactInfoSection", () => {
     expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
   });
 
-  it("renders opening hours text", () => {
-    render(<ContactInfoSection />);
-    expect(screen.getByText("שעות פעילות")).toBeInTheDocument();
-    expect(screen.getByText(/09:00 - 20:00/)).toBeInTheDocument();
+  it("does not render the opening-hours block (hidden by owner request)", () => {
+    const { container } = render(<ContactInfoSection />);
+    expect(screen.queryByText("שעות פעילות")).not.toBeInTheDocument();
+    expect(screen.queryByText(/09:00/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/20:00|14:00/)).not.toBeInTheDocument();
+    expect(screen.queryByText("שבת")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(container.textContent).not.toMatch(/שעות פעילות|סגור/);
   });
 
   it("renders the Instagram link and no Facebook link", () => {
@@ -45,16 +49,6 @@ describe("ContactInfoSection — 2.14 redesign regression", () => {
     expect(screen.getByText("אלופאא 2, אום אל-פחם").tagName).toBe("P");
   });
 
-  it("keeps each opening-hours row's text identical (label + ':' + space + hours)", () => {
-    render(<ContactInfoSection />);
-    const rows = screen.getAllByRole("listitem").map((li) => li.textContent);
-    expect(rows).toEqual([
-      "ראשון - חמישי: 09:00 - 20:00",
-      "שישי: 09:00 - 14:00",
-      "שבת: סגור",
-    ]);
-  });
-
   it("has a valid heading outline: one h2, then the three h3 sub-headings", () => {
     const { container } = render(<ContactInfoSection />);
     const section = container.querySelector("section#contact-info")!;
@@ -63,7 +57,7 @@ describe("ContactInfoSection — 2.14 redesign regression", () => {
     expect(section.getAttribute("aria-labelledby")).toBe(h2s[0].id);
     expect(
       screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent?.trim())
-    ).toEqual(["טלפון", "כתובת", "שעות פעילות", "עקבו אחרינו"]);
+    ).toEqual(["טלפון", "כתובת", "עקבו אחרינו"]);
     expect(section.querySelectorAll("h1, h4, h5, h6")).toHaveLength(0);
   });
 

@@ -1,11 +1,12 @@
 /**
  * סקשן "פרטי קשר" בדף הנחיתה (משימה 2.8).
- * תוכן סטטי לדוגמה בלבד (כתובת, שעות פעילות, קישורי רשתות חברתיות) —
- * אינו מייצג כתובת/שעות/קישורים אמיתיים, יש להחליף בפרטים אמיתיים לפני פרודקשן.
+ * הכתובת וקישור הניווט ב-Waze הם הפרטים האמיתיים של המרפאה.
+ * שעות הפעילות הוסרו מהתצוגה לבקשת הבעלים (עד לאישור מחודש); הסקשן מציג טלפון, כתובת וקישור
+ * לאינסטגרם בלבד. מספר הטלפון וכתובת האינסטגרם — לאשר מול הבעלים לפני פרודקשן.
  */
 
 import type { SVGProps } from "react";
-import { Clock, MapPin, Phone } from "lucide-react";
+import { MapPin, Phone } from "lucide-react";
 
 /**
  * אייקון רשת חברתית (Instagram) כ-SVG מוטבע,
@@ -20,12 +21,6 @@ function InstagramIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
-
-const OPENING_HOURS = [
-  { label: "ראשון - חמישי", hours: "09:00 - 20:00" },
-  { label: "שישי", hours: "09:00 - 14:00" },
-  { label: "שבת", hours: "סגור" },
-];
 
 const SOCIAL_LINKS = [
   {
@@ -43,8 +38,7 @@ const SOCIAL_LINKS = [
  * - במקום שלושה כרטיסים זהים ("SaaS-card kit"): "כרטיס ביקור" של אטלייה — שלוש עמודות
  *   המופרדות בקווי שיער בלבד (border-t, כמו תפריט הטיפולים), כותרת h3 בסריף gold-pale
  *   עם אייקון זהב קטן בצד ההתחלה, תוכן ב-champagne-muted. מיושר ל-start כמו שאר הסקשנים.
- * - שעות הפעילות כטבלת "יום ← שעות" מיושרת (תווית ב-start, שעות ב-end, ספרות tabular);
- *   התוכן הטקסטואלי זהה (כולל ":" אחרי היום).
+ * - (הוסר) טבלת שעות הפעילות — ראו הערת הקובץ למעלה. הרשת היא עמודה אחת במובייל ושלוש בדסקטופ.
  * - קישורי הרשתות: 44×44px (יעד מגע), hover/focus ב-180ms ease-luxe; ink על gold 9.00:1.
  * - מאפייני data-contact* הם עוגנים יציבים לאנימציה ב-2.16 (אין אנימציה כאן).
  *
@@ -78,7 +72,7 @@ export function ContactInfoSection() {
         </header>
 
         {/* ניגודיות על ink-raised: gold-pale 15.46, champagne-muted 8.56, gold (אייקונים) 8.50 */}
-        <div className="grid w-full grid-cols-1 gap-x-grid sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid w-full grid-cols-1 gap-x-grid lg:grid-cols-3">
           <div
             data-contact-item
             className="flex min-w-0 flex-col gap-4 border-t border-hairline-dark py-8"
@@ -112,26 +106,6 @@ export function ContactInfoSection() {
             >
               ניווט ב-Waze
             </a>
-          </div>
-
-          <div
-            data-contact-item
-            className="flex min-w-0 flex-col gap-4 border-t border-hairline-dark py-8"
-          >
-            <h3 className="flex items-center gap-3 font-heading text-h3 font-bold text-gold-pale">
-              <Clock aria-hidden="true" className="size-5 shrink-0 text-gold" />
-              שעות פעילות
-            </h3>
-            <ul className="flex flex-col text-body text-champagne-muted">
-              {OPENING_HOURS.map((item) => (
-                <li
-                  key={item.label}
-                  className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-hairline-dark py-2 last:border-b-0"
-                >
-                  <span>{item.label}:</span> <span className="tabular-nums">{item.hours}</span>
-                </li>
-              ))}
-            </ul>
           </div>
 
           <div

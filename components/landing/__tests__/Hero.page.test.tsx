@@ -47,7 +47,6 @@ import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { LandingMotion } from "@/components/landing/LandingMotion";
-import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactInfoSection } from "@/components/landing/ContactInfoSection";
 import { Footer } from "@/components/landing/Footer";
@@ -65,7 +64,6 @@ async function renderFullPage() {
         <LandingMotion />
         <Hero />
         {treatments}
-        <TestimonialsSection />
         <AboutSection />
         {contactForm}
         <ContactInfoSection />

@@ -315,12 +315,6 @@ export function LandingMotion() {
         root.addEventListener("focusin", onFocusIn);
 
         // ---- סקשנים סטטיים (חלק מה-shell) — חשיפה מינימלית ושונה לכל אחד ----
-        // המלצות: opacity בלבד — ציטוט נקרא בשקט, בלי תנועה.
-        reveal(q("[data-testimonial-item]"), {
-          from: { opacity: 0 },
-          to: { opacity: 1, duration: slow },
-          stagger: 0.18,
-        });
         // אודות: הטקסט עולה מעט.
         reveal(q("[data-about-copy]"), {
           from: { opacity: 0, y: 16 },
