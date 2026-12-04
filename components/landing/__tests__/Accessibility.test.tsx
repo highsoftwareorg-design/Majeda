@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 
 // 2.17: רכיבי ה-Server שתלויים ב-DB נבדקים עם getTreatments מדומה (נתוני בדיקה מומצאים בלבד).
@@ -22,7 +23,8 @@ import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { LandingMotion } from "@/components/landing/LandingMotion";
-import { BeforeAfterSection } from "@/components/landing/BeforeAfterSection";
+import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
+import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
 import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
@@ -47,11 +49,6 @@ import { WhatsAppFloatingButton } from "@/components/landing/WhatsAppFloatingBut
 describe("Landing page accessibility (axe)", () => {
   it("Hero has no accessibility violations", async () => {
     const { container } = render(<Hero />);
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("BeforeAfterSection has no accessibility violations", async () => {
-    const { container } = render(<BeforeAfterSection />);
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -94,6 +91,26 @@ describe("Landing page accessibility (axe)", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  // ---- 20.19: סקשן הטיפולים החדש (לשוניות + כרטיסים + דיאלוג) ----
+
+  it("TreatmentMenuSection (default state) has no accessibility violations", async () => {
+    const { container } = render(<TreatmentMenuSection />);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("TreatmentMenuSection with the detail dialog open has no accessibility violations", async () => {
+    const user = userEvent.setup();
+    const { baseElement } = render(<TreatmentMenuSection />);
+    const item = TREATMENT_MENU[0].items[0];
+    const card = within(screen.getByRole("tabpanel"))
+      .getAllByRole("button")
+      .find((b) => (b.textContent ?? "").includes(item.name))!;
+    await user.click(card);
+    expect(screen.getByRole("dialog", { name: item.name })).toBeInTheDocument();
+    // הדיאלוג מרונדר בפורטל מחוץ ל-container, לכן בודקים את כל ה-body.
+    expect(await axe(baseElement)).toHaveNoViolations();
+  });
+
   // ---- 2.17: רגרסיה אחרי 2.11–2.16 ----
 
   it("TreatmentsSection (mocked getTreatments) has no accessibility violations", async () => {
@@ -122,7 +139,6 @@ async function renderLandingPage() {
       <LandingMotion />
       <Hero />
       {treatments}
-      <BeforeAfterSection />
       <TestimonialsSection />
       <SectionDivider />
       <AboutSection />

@@ -12,7 +12,15 @@ describe("ContactInfoSection", () => {
   it("renders address text", () => {
     render(<ContactInfoSection />);
     expect(screen.getByText("כתובת")).toBeInTheDocument();
-    expect(screen.getByText(/רחוב הדוגמה 12/)).toBeInTheDocument();
+    expect(screen.getByText("אלופאא 2, אום אל-פחם")).toBeInTheDocument();
+  });
+
+  it("renders a Waze navigation link that opens safely in a new tab", () => {
+    render(<ContactInfoSection />);
+    const link = screen.getByRole("link", { name: "ניווט ב-Waze" });
+    expect(link).toHaveAttribute("href", "https://waze.com/ul/hsvbcpfw2h");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
   });
 
   it("renders opening hours text", () => {
@@ -21,13 +29,12 @@ describe("ContactInfoSection", () => {
     expect(screen.getByText(/09:00 - 20:00/)).toBeInTheDocument();
   });
 
-  it("renders Instagram and Facebook links", () => {
+  it("renders the Instagram link and no Facebook link", () => {
     render(<ContactInfoSection />);
     const instagramLink = screen.getByRole("link", { name: "אינסטגרם" });
-    const facebookLink = screen.getByRole("link", { name: "פייסבוק" });
 
     expect(instagramLink).toHaveAttribute("href", "https://instagram.com/majidabcenter");
-    expect(facebookLink).toHaveAttribute("href", "https://facebook.com/majida.beaute");
+    expect(screen.queryByRole("link", { name: "פייסבוק" })).not.toBeInTheDocument();
   });
 });
 
@@ -35,7 +42,7 @@ describe("ContactInfoSection", () => {
 describe("ContactInfoSection — 2.14 redesign regression", () => {
   it("keeps the exact address line", () => {
     render(<ContactInfoSection />);
-    expect(screen.getByText("רחוב הדוגמה 12, תל אביב (כתובת לדוגמה)").tagName).toBe("P");
+    expect(screen.getByText("אלופאא 2, אום אל-פחם").tagName).toBe("P");
   });
 
   it("keeps each opening-hours row's text identical (label + ':' + space + hours)", () => {
@@ -66,7 +73,7 @@ describe("ContactInfoSection — 2.14 redesign regression", () => {
     expect(phone).toHaveAttribute("href", "tel:+972507880006");
   });
 
-  it("keeps exactly two social links with identical href/aria-label/target/rel", () => {
+  it("keeps exactly one social link (Instagram) with the expected href/aria-label/target/rel", () => {
     const { container } = render(<ContactInfoSection />);
     const links = [...container.querySelector("[data-social-links]")!.querySelectorAll("a")];
     expect(
@@ -78,7 +85,6 @@ describe("ContactInfoSection — 2.14 redesign regression", () => {
       ])
     ).toEqual([
       ["https://instagram.com/majidabcenter", "אינסטגרם", "_blank", "noopener noreferrer"],
-      ["https://facebook.com/majida.beaute", "פייסבוק", "_blank", "noopener noreferrer"],
     ]);
     links.forEach((a) => expect(a).toHaveClass("size-11"));
   });

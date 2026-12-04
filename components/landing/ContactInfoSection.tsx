@@ -8,7 +8,7 @@ import type { SVGProps } from "react";
 import { Clock, MapPin, Phone } from "lucide-react";
 
 /**
- * אייקוני רשתות חברתיות (Instagram/Facebook) כ-SVG מוטבע,
+ * אייקון רשת חברתית (Instagram) כ-SVG מוטבע,
  * מכיוון שגרסת lucide-react בפרויקט אינה כוללת אייקוני מותג.
  */
 function InstagramIcon(props: SVGProps<SVGSVGElement>) {
@@ -17,14 +17,6 @@ function InstagramIcon(props: SVGProps<SVGSVGElement>) {
       <rect x="3" y="3" width="18" height="18" rx="5" />
       <circle cx="12" cy="12" r="4" />
       <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function FacebookIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
-      <path d="M13.5 21v-7.5h2.5l.5-3h-3V8.5c0-.87.24-1.46 1.49-1.46H16.5V4.36A20 20 0 0 0 14.26 4.25c-2.21 0-3.73 1.35-3.73 3.83V10.5H8v3h2.53V21h2.97Z" />
     </svg>
   );
 }
@@ -41,12 +33,6 @@ const SOCIAL_LINKS = [
     label: "אינסטגרם",
     href: "https://instagram.com/majidabcenter",
     Icon: InstagramIcon,
-  },
-  {
-    id: "facebook",
-    label: "פייסבוק",
-    href: "https://facebook.com/majida.beaute",
-    Icon: FacebookIcon,
   },
 ];
 
@@ -117,9 +103,15 @@ export function ContactInfoSection() {
               <MapPin aria-hidden="true" className="size-5 shrink-0 text-gold" />
               כתובת
             </h3>
-            <p className="text-body text-champagne-muted">
-              רחוב הדוגמה 12, תל אביב (כתובת לדוגמה)
-            </p>
+            <p className="text-body text-champagne-muted">אלופאא 2, אום אל-פחם</p>
+            <a
+              href="https://waze.com/ul/hsvbcpfw2h"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center self-start text-body text-champagne-muted underline underline-offset-4 transition-colors duration-(--duration-quick) ease-luxe hover:text-gold-pale focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
+            >
+              ניווט ב-Waze
+            </a>
           </div>
 
           <div

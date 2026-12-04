@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
-import { BeforeAfterSection } from "@/components/landing/BeforeAfterSection";
 import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
@@ -64,8 +63,9 @@ export const metadata: Metadata = {
  * דף הנחיתה הציבורי (/) — MAJIDA Beauté Center.
  * שלד סטטי בלבד (משימה 2.1): רקע כהה (bg-ink) לפי BR-02.
  * משימה 2.2: Hero כולל כותרת/CTA, וכפתור WhatsApp צף מוצג ברמת העמוד כולו.
- * משימה 2.21: קצב רצועות כהה/בהיר — Hero (ink) → טיפולים (champagne) → לפני/אחרי (ink-raised)
- * → המלצות (sand) → מפריד תמונה → אודות (porcelain) → טופס (ink) → פרטי קשר (ink-raised) → Footer (ink).
+ * משימה 2.21 (עודכנה במשימה 20.1, הוסר סקשן לפני/אחרי): קצב רצועות כהה/בהיר —
+ * Hero (ink) → טיפולים (champagne) → המלצות (sand) → מפריד תמונה → אודות (porcelain)
+ * → טופס (ink) → פרטי קשר (ink-raised) → Footer (ink).
  * משימה 2.8: סקשן פרטי קשר (ContactInfoSection) ו-Footer עם קישורי placeholder
  * למדיניות פרטיות/נגישות/תקנון.
  *
@@ -80,7 +80,6 @@ export default function Home() {
       <LandingMotion />
       <Hero />
       <TreatmentMenuSection />
-      <BeforeAfterSection />
       <TestimonialsSection />
       <SectionDivider />
       <AboutSection />

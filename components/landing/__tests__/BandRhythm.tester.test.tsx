@@ -19,7 +19,6 @@ vi.mock("@/lib/db/treatments", () => ({ getTreatments: () => getTreatmentsMock()
 
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
-import { BeforeAfterSection } from "@/components/landing/BeforeAfterSection";
 import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
@@ -57,7 +56,6 @@ async function renderPageWithWidget() {
       <LandingMotion />
       <Hero />
       {treatments}
-      <BeforeAfterSection />
       <TestimonialsSection />
       <SectionDivider />
       <AboutSection />
@@ -132,7 +130,7 @@ describe("2.21 (tester) — light-band tokens beyond body text", () => {
 
   it("the gold-dark testimonial rule is ≥3:1 on sand and gold-dark is never used on blush", () => {
     expect(ratio(token("gold-dark"), token("sand"))).toBeGreaterThanOrEqual(3); // 4.96
-    for (const f of ["TreatmentsSection", "BeforeAfterSection", "TestimonialsSection", "AboutSection", "SectionDivider"]) {
+    for (const f of ["TreatmentsSection", "TestimonialsSection", "AboutSection", "SectionDivider"]) {
       const code = read(`components/landing/${f}.tsx`);
       const blushEls = code.match(/className="[^"]*\bbg-blush\b[^"]*"/g) ?? [];
       blushEls.forEach((c) => expect(c).not.toMatch(/gold-dark/));

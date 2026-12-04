@@ -28,7 +28,6 @@ vi.mock("@/lib/db/treatments", () => ({
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
-import { BeforeAfterSection, BEFORE_AFTER_COMING_SOON } from "@/components/landing/BeforeAfterSection";
 import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
@@ -47,7 +46,6 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const PAGE_ORDER = [
   "Hero",
   "TreatmentMenuSection",
-  "BeforeAfterSection",
   "TestimonialsSection",
   "SectionDivider",
   "AboutSection",
@@ -64,7 +62,6 @@ async function renderLandingPage() {
       <LandingMotion />
       <Hero />
       <TreatmentMenuSection />
-      <BeforeAfterSection />
       <TestimonialsSection />
       <SectionDivider />
       <AboutSection />
@@ -101,10 +98,12 @@ describe("2.21 — light/dark band rhythm", () => {
     const { container } = await renderLandingPage();
     const bands = Array.from(container.querySelectorAll("main > [data-band]"));
     const tones = bands.map((b) => b.getAttribute("data-band-tone"));
+    // סמיכות champagne -> sand (טיפולים -> המלצות) היא מכוונת: לאחר הסרת "לפני/אחרי" שתי הרצועות
+    // הבהירות צמודות. הטונים שונים (champagne מול sand), ולכן כלל "אין טונים זהים צמודים" נשמר
+    // ללא החלשה. ראו OPEN-20.1 ב-PLAN.md.
     expect(tones).toEqual([
       "ink", // Hero
       "champagne", // טיפולים
-      "ink-raised", // לפני/אחרי
       "sand", // המלצות
       "image", // מפריד
       "porcelain", // אודות
@@ -143,60 +142,24 @@ describe("2.21 — light/dark band rhythm", () => {
   });
 });
 
-describe("2.21 — integrity: no stock imagery in before/after or the team", () => {
+describe("2.21 — integrity: no stock imagery and no team list in AboutSection (20.8/20.9)", () => {
   const STOCK = /images\/stock|%2Fimages%2Fstock/i;
 
-  it("BeforeAfterSection renders no <img> and no stock path, and its source never imports images", () => {
-    const { container } = render(<BeforeAfterSection />);
-    expect(container.querySelectorAll("img, picture, source, image")).toHaveLength(0);
-    expect(container.innerHTML).not.toMatch(STOCK);
-    for (const el of container.querySelectorAll<HTMLElement>("*")) {
-      expect(el.style.backgroundImage).toBe("");
-    }
-    // קוד המקור (ללא הערות) אינו מייבא תמונות ואינו מכיל נתיב סטוק או תגית תמונה.
-    const code = read("components/landing/BeforeAfterSection.tsx")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
-      .replace(/^\s*\/\/.*$/gm, "");
-    expect(code).not.toMatch(/next\/image|stock-images|section-images|images\/stock|<img\b|<Image\b/);
-  });
-
-  it("the team part of AboutSection renders no <img> and no stock path", () => {
+  it("AboutSection has no team list; its single image is the atmosphere image (the only stock path)", () => {
     const { container } = render(<AboutSection />);
-    const team = container.querySelector("[data-about-team]")!;
-    expect(team).not.toBeNull();
-    expect(team.querySelectorAll("img, picture, source, image")).toHaveLength(0);
-    expect(team.innerHTML).not.toMatch(STOCK);
-    // תמונת האווירה של האודות קיימת — אך מחוץ לרשימת הצוות ולא בתוך פריט צוות.
+    // אין רשימת צוות כלל (משימה 20.8).
+    expect(container.querySelector("[data-about-team]")).toBeNull();
+    expect(container.querySelector("[data-about-member]")).toBeNull();
+    expect(container.querySelector("[data-about-portrait]")).toBeNull();
+    // תמונה אחת בלבד — תמונת האווירה — והיא הנתיב היחיד מסוג stock בסקשן.
+    const imgs = container.querySelectorAll("img, picture, source");
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute("src")).toMatch(STOCK);
     const aboutImage = container.querySelector('[data-landing-image="about"]')!;
     expect(aboutImage).not.toBeNull();
-    expect(team.contains(aboutImage)).toBe(false);
-    expect(aboutImage.closest("[data-about-member]")).toBeNull();
-    // הדיוקנאות נשארו placeholders דקורטיביים.
-    for (const p of team.querySelectorAll("[data-about-portrait]")) {
-      expect(p).toHaveAttribute("aria-hidden", "true");
-      expect(p.children).toHaveLength(0);
-    }
+    expect(aboutImage.contains(imgs[0])).toBe(true);
   });
 
-  it("shows the visible 'coming soon' caption", () => {
-    render(<BeforeAfterSection />);
-    expect(BEFORE_AFTER_COMING_SOON).toBe("בקרוב — תוצאות אמיתיות מהמרפאה");
-    const caption = screen.getByText("בקרוב — תוצאות אמיתיות מהמרפאה");
-    expect(caption).toBeVisible();
-    expect(caption.closest("[aria-hidden]")).toBeNull();
-    expect(caption).toHaveAttribute("data-before-after-caption");
-  });
-
-  it("before/after placeholders are labelled in Hebrew and carry no hover zoom (frame-zoom is for images only)", () => {
-    const { container } = render(<BeforeAfterSection />);
-    const frames = container.querySelectorAll("[data-before-after-frame]");
-    expect(frames).toHaveLength(6);
-    frames.forEach((f) => {
-      expect(f.className).not.toMatch(/frame-zoom/);
-      expect(f.getAttribute("aria-label")).not.toMatch(/[A-Za-z]/);
-    });
-  });
 });
 
 describe("2.21 — section images", () => {

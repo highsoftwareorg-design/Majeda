@@ -1,36 +1,64 @@
 "use client";
 
-import { useId, useState } from "react";
-import Image from "next/image";
-import { ChevronDown } from "lucide-react";
-import { SECTION_IMAGES } from "@/lib/landing/section-images";
-import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
-
 /**
- * סקשן "הטיפולים" של דף הנחיתה — דפדפן טיפולים אינטראקטיבי (מחליף את רשימת הטקסט הארוכה).
+ * סקשן "הטיפולים שלנו" של דף הנחיתה (משימות 20.11-20.14).
  *
- * UX: מבקרת בדף רואה קודם את ה*קטגוריות* (כפתורי סינון עם מספר טיפולים), בוחרת קטגוריה,
- * ורואה את הטיפולים כ*כרטיסים* נקיים — שם הטיפול + שם המכשיר/המותג בלבד (בלי קיר טקסט).
- * לחיצה על כרטיס חושפת תיאור קצר ("גלי לפרטים"). כך קל לסרוק מה יש, ולהעמיק רק במה שמעניין.
+ * זרימה: מבקרת בוחרת תחום בשורת הלשוניות (`TreatmentCategoryTabs`), רואה את הטיפולים של התחום
+ * כרשת כרטיסים (`TreatmentCard`), ולחיצה על כרטיס פותחת את פרטי הטיפול בדיאלוג יחיד
+ * (`TreatmentDetailDialog`). אין אקורדיון ואין כפתורי סינון.
  *
- * תוכן סטטי (lib/landing/treatment-menu.ts), ללא מחירים (לפי בקשת הקליניקה), נפרד מרשימת
- * הטיפולים שב-DB (getTreatments) המשמשת את קביעת התור.
+ * מבנה: כל פאנלי הקטגוריות מרונדרים (`forceMount`) באותה תא גריד (`col-start-1 row-start-1`).
+ * רק הפאנל הפעיל גלוי; הלא-פעילים שקופים, מוזזים מטה (8px), לא ניתנים ללחיצה, `invisible`
+ * (אחרי המעבר) עם `aria-hidden` ו-`inert`. כך גובה האזור נקבע לפי הפאנל הגבוה ביותר והוא אינו
+ * קופץ בין קטגוריות (layout shift = 0). קטגוריה קצרה משאירה מרווח ריק (ראו OPEN-20.4 ב-PLAN.md).
  *
- * עיצוב (כיוון "אטלייה נואר ושמפניה"): רצועה בהירה (champagne-wash). קטגוריה פעילה = bg-gold /
- * text-ink; לא-פעילה = קו שיער + charcoal. כרטיסים בקו שיער עם מבטא זהב (gold-deep) ו-charcoal/taupe.
- * ללא טוקני שטח כהה (טוקני זהב בהירים וכו') — תואם למגבלת הרצועות הבהירות.
+ * מצב הדיאלוג: הפריט והקטגוריה שנבחרו נשמרים ב-state גם בסגירה, כדי שאנימציית היציאה של
+ * הדיאלוג תרוץ (הדיאלוג מחזיר null כשאין פריט). החזרת הפוקוס: `returnFocusRef` מצביע לכרטיס
+ * שפתח את הדיאלוג (ה-refs של הכרטיסים נאספים ב-`cardRefs`).
  *
- * נגישות: כפתורי הקטגוריות הם קבוצת סינון (aria-pressed) עם aria-label; כל כרטיס הוא כפתור
- * חשיפה (aria-expanded + aria-controls). RTL ו-mobile-first: logical properties, כפתורים
- * נגללים/נשברים בנייד, כרטיסים בעמודה אחת→שתיים→שלוש.
+ * עיצוב: רצועה בהירה (champagne-wash, `data-band="light"`), eyebrow `01 / הטיפולים`, כותרת
+ * David Libre, תמונת אווירה בראש הסקשן (`SECTION_IMAGES.treatments`, ללא תמונות של אנשים או
+ * מכשירים בכרטיסים). תוכן מלא מ-`TREATMENT_MENU` (ללא מחירים, ללא הבטחות תוצאה).
+ *
+ * תנועה: מעברי `opacity`/`translate`/`visibility` בלבד, `--duration-quick`, `motion-reduce` מיידי.
  */
+
+import { useRef, useState } from "react";
+import Image from "next/image";
+import { SECTION_IMAGES } from "@/lib/landing/section-images";
+import {
+  TREATMENT_MENU,
+  type TreatmentMenuCategory,
+  type TreatmentMenuItem,
+} from "@/lib/landing/treatment-menu";
+import { Tabs } from "radix-ui";
+import { TreatmentCategoryTabs } from "@/components/landing/TreatmentCategoryTabs";
+import { TreatmentCard } from "@/components/landing/TreatmentCard";
+import { TreatmentDetailDialog } from "@/components/landing/TreatmentDetailDialog";
+import { cn } from "@/lib/utils";
+
+type CategoryRef = Pick<TreatmentMenuCategory, "id" | "title">;
+
+interface SelectedTreatment {
+  item: TreatmentMenuItem;
+  category: CategoryRef;
+}
+
 export function TreatmentMenuSection() {
   const [activeCategoryId, setActiveCategoryId] = useState(TREATMENT_MENU[0].id);
-  const [openItem, setOpenItem] = useState<string | null>(null);
-  const panelId = useId();
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  // נשמר גם בסגירה, כדי שאנימציית היציאה של הדיאלוג תרוץ.
+  const [selected, setSelected] = useState<SelectedTreatment | null>(null);
 
-  const activeCategory =
-    TREATMENT_MENU.find((category) => category.id === activeCategoryId) ?? TREATMENT_MENU[0];
+  // הכרטיס שפתח את הדיאלוג (להחזרת פוקוס) ומפת כל הכרטיסים לפי מפתח.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const cardRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  function handleSelect(item: TreatmentMenuItem, category: CategoryRef) {
+    returnFocusRef.current = cardRefs.current.get(cardKey(category.id, item.name)) ?? null;
+    setSelected({ item, category });
+    setIsDialogOpen(true);
+  }
 
   return (
     <section
@@ -56,8 +84,8 @@ export function TreatmentMenuSection() {
             </h2>
             <span aria-hidden="true" className="rule-gilded" />
             <p className="measure-prose text-body text-taupe">
-              בחרו תחום כדי לגלות את הטיפולים והמכשירים המתקדמים שלנו. לחצו על טיפול לפרטים
-              נוספים — ולקביעת תור או התאמה אישית, נשמח שתפנו אלינו.
+              בחרו תחום כדי לגלות את הטיפולים והמכשירים שלנו, ולחצו על כרטיס לפרטים נוספים.
+              לקביעת תור או להתאמה אישית, נשמח שתפנו אלינו.
             </p>
           </header>
 
@@ -77,95 +105,67 @@ export function TreatmentMenuSection() {
           </div>
         </div>
 
-        {/* כפתורי קטגוריות (סינון) */}
-        <div
-          data-treatment-categories
-          role="group"
-          aria-label="קטגוריות טיפולים"
-          className="flex flex-wrap gap-3"
+        <TreatmentCategoryTabs
+          categories={TREATMENT_MENU}
+          value={activeCategoryId}
+          onValueChange={setActiveCategoryId}
         >
-          {TREATMENT_MENU.map((category) => {
-            const isActive = category.id === activeCategoryId;
-            return (
-              <button
-                key={category.id}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => {
-                  setActiveCategoryId(category.id);
-                  setOpenItem(null);
-                }}
-                className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-5 text-body font-semibold transition-colors duration-(--duration-quick) ease-luxe focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-dark ${
-                  isActive
-                    ? "border-gold-dark bg-gold text-ink"
-                    : "border-hairline-light bg-transparent text-charcoal hover:border-gold-dark hover:text-gold-deep"
-                }`}
-              >
-                <span>{category.title}</span>
-                <span
-                  aria-hidden="true"
-                  className={`text-caption font-bold tabular-nums ${
-                    isActive ? "text-ink/70" : "text-gold-deep"
-                  }`}
-                >
-                  {category.items.length}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* כרטיסי הטיפולים של הקטגוריה הפעילה */}
-        <ul
-          data-treatment-cards
-          className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          {activeCategory.items.map((item) => {
-            const isOpen = openItem === item.name;
-            const itemPanelId = `${panelId}-${activeCategory.id}-${item.name}`;
-            return (
-              <li key={item.name} data-treatment-card className="min-w-0">
-                <div className="flex h-full flex-col rounded-frame border border-hairline-light bg-porcelain/60 transition-colors duration-(--duration-quick) ease-luxe hover:border-gold-dark">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={itemPanelId}
-                    onClick={() => setOpenItem(isOpen ? null : item.name)}
-                    className="flex min-h-11 w-full items-start justify-between gap-4 p-5 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-dark"
-                  >
-                    <span className="flex min-w-0 flex-col gap-1.5">
-                      {item.device && (
-                        <span className="font-body text-caption font-semibold uppercase tracking-wide text-gold-deep">
-                          <bdi>{item.device}</bdi>
-                        </span>
-                      )}
-                      <span className="min-w-0 font-heading text-lead font-bold text-charcoal">
-                        {item.name}
-                      </span>
-                    </span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={`mt-1 size-5 shrink-0 text-gold-deep transition-transform duration-(--duration-quick) ease-luxe ${
-                        isOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <p
-                      id={itemPanelId}
-                      className="measure-prose border-t border-hairline-light px-5 pb-5 pt-4 text-body text-taupe"
-                    >
-                      {item.description}
-                    </p>
+          {/* כל הפאנלים באותו תא גריד: הגובה נקבע לפי הגבוה ביותר, ללא קפיצה במעבר. */}
+          <div className="grid w-full pt-8">
+            {TREATMENT_MENU.map((category) => {
+              const isActive = category.id === activeCategoryId;
+              return (
+                <Tabs.Content
+                  key={category.id}
+                  value={category.id}
+                  forceMount
+                  aria-hidden={!isActive}
+                  inert={!isActive}
+                  className={cn(
+                    "col-start-1 row-start-1 transition-[opacity,translate,visibility] duration-(--duration-quick) ease-luxe motion-reduce:transition-none",
+                    isActive
+                      ? "opacity-100 translate-y-0"
+                      : "pointer-events-none invisible translate-y-2 opacity-0",
                   )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                >
+                  <ul
+                    data-treatment-cards
+                    className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                  >
+                    {category.items.map((item) => (
+                      <TreatmentCard
+                        key={item.name}
+                        item={item}
+                        category={category}
+                        onSelect={handleSelect}
+                        ref={(el) => {
+                          const key = cardKey(category.id, item.name);
+                          if (el) cardRefs.current.set(key, el);
+                          else cardRefs.current.delete(key);
+                        }}
+                      />
+                    ))}
+                  </ul>
+                </Tabs.Content>
+              );
+            })}
+          </div>
+        </TreatmentCategoryTabs>
       </div>
+
+      <TreatmentDetailDialog
+        open={isDialogOpen}
+        onOpenChange={setIsDialogOpen}
+        item={selected?.item ?? null}
+        category={selected?.category ?? null}
+        returnFocusRef={returnFocusRef}
+      />
     </section>
   );
+}
+
+function cardKey(categoryId: string, itemName: string): string {
+  return `${categoryId}/${itemName}`;
 }
 
 export default TreatmentMenuSection;
