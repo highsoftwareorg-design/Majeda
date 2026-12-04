@@ -1,7 +1,9 @@
 /**
  * ולידציה משותפת לטופס "השארת פרטים" בדף הנחיתה (משימה 2.6, הקשחה 18.4).
- * רצה בצד לקוח (טופס הנחיתה) וגם בצד שרת (`lib/actions/contact.ts`) — ללא תלות
- * בספריית סכמות חיצונית (zod וכו׳), כדי להישאר עקבי עם שאר הפרויקט.
+ * הטופס אינו יוצר רשומת `Client` (החלטת בעלים, §19): הוולידציה משרתת את הודעת
+ * ה-WhatsApp לבעלים בלבד. רצה בצד לקוח (טופס הנחיתה) וגם בצד שרת
+ * (`lib/actions/contact.ts`) — ללא תלות בספריית סכמות חיצונית (zod וכו׳),
+ * כדי להישאר עקבי עם שאר הפרויקט.
  */
 
 /** מגבלות אורך (אחרי trim). חריגה נדחית — אין חיתוך שקט. */
@@ -14,7 +16,6 @@ export type ContactFormValues = {
   phone: string;
   treatmentId: string;
   note: string;
-  marketingConsent: boolean;
   /**
    * שדה honeypot נסתר (18.4). אדם אינו רואה ואינו ממלא אותו; בוטים שממלאים
    * כל שדה ימלאו אותו. ערך לא ריק → השרת מחזיר הצלחה מדומה ללא שמירה.
@@ -24,7 +25,7 @@ export type ContactFormValues = {
 
 export type ContactFormErrors = Partial<
   Record<
-    keyof Omit<ContactFormValues, "marketingConsent" | "website">,
+    keyof Omit<ContactFormValues, "website">,
     string
   >
 >;
@@ -106,21 +107,23 @@ export function isHoneypotFilled(input: unknown): boolean {
 
 /**
  * מנרמל קלט לא מהימן (למשל מ-Server Action) לצורת `ContactFormValues`:
- * כל השדות הטקסטואליים חייבים להיות מחרוזות והבוליאני חייב להיות boolean
- * (אחרת `null`). מחרוזות נחתכות ברווחים בקצוות; **לא** נחתכות לאורך מקסימלי —
- * החריגה נדחית על ידי `validateContactForm`.
+ * כל השדות הטקסטואליים חייבים להיות מחרוזות (אחרת `null`). מחרוזות נחתכות ברווחים
+ * בקצוות; **לא** נחתכות לאורך מקסימלי — החריגה נדחית על ידי `validateContactForm`.
+ *
+ * שדות לא מוכרים נתעלמים בשקט (לא נדחים). במיוחד קלט שעדיין מכיל `marketingConsent`
+ * (תיבה שהוסרה, החלטת בעלים §19 / OPEN-1) מתעלמים ממנו: הפונקציה בונה אובייקט חדש
+ * ורק מהשדות המוכרים, ולכן ערך כזה לא נדחה כשגיאת טיפוס ולא מגיע לפלט.
  */
 export function normalizeContactFormValues(input: unknown): ContactFormValues | null {
   if (!isPlainRecord(input)) return null;
 
-  const { name, phone, treatmentId, note, marketingConsent, website } = input;
+  const { name, phone, treatmentId, note, website } = input;
 
   if (
     typeof name !== "string" ||
     typeof phone !== "string" ||
     typeof treatmentId !== "string" ||
-    typeof note !== "string" ||
-    typeof marketingConsent !== "boolean"
+    typeof note !== "string"
   ) {
     return null;
   }
@@ -132,7 +135,6 @@ export function normalizeContactFormValues(input: unknown): ContactFormValues | 
     phone: phone.trim(),
     treatmentId: treatmentId.trim(),
     note: note.trim(),
-    marketingConsent,
     website: website ?? "",
   };
 }

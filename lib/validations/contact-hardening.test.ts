@@ -14,7 +14,6 @@ const base: ContactFormValues = {
   phone: "0501234567",
   treatmentId: "",
   note: "",
-  marketingConsent: false,
 };
 
 describe("normalizeContactFormValues (18.4)", () => {
@@ -32,9 +31,12 @@ describe("normalizeContactFormValues (18.4)", () => {
     expect(normalizeContactFormValues({ ...base, treatmentId: ["x"] })).toBeNull();
   });
 
-  it("מחזיר null כש-marketingConsent אינו boolean", () => {
-    expect(normalizeContactFormValues({ ...base, marketingConsent: "true" })).toBeNull();
-    expect(normalizeContactFormValues({ ...base, marketingConsent: undefined })).toBeNull();
+  it("marketingConsent שנשאר בקלט מתעלמים ממנו: לא נדחה ולא מופיע בפלט (§19)", () => {
+    for (const leftover of [true, false, "true", 1, null, undefined]) {
+      const result = normalizeContactFormValues({ ...base, marketingConsent: leftover });
+      expect(result).not.toBeNull();
+      expect(result).not.toHaveProperty("marketingConsent");
+    }
   });
 
   it("חותך רווחים בקצוות של שם, טלפון, הערה וטיפול", () => {
@@ -43,14 +45,13 @@ describe("normalizeContactFormValues (18.4)", () => {
       phone: " 0501234567 ",
       treatmentId: "  טיפול פנים  ",
       note: "  הערה  ",
-      marketingConsent: true,
+      marketingConsent: true, // שארית: מתעלמים
     });
     expect(result).toEqual({
       name: "דנה כהן",
       phone: "0501234567",
       treatmentId: "טיפול פנים",
       note: "הערה",
-      marketingConsent: true,
       website: "",
     });
   });

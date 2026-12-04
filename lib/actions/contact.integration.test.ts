@@ -1,83 +1,146 @@
 /**
- * בדיקת אינטגרציה למשימה 2.7: `submitContactForm` מול מסד הנתונים האמיתי
- * (Neon, סביבת פיתוח בלבד — ראו `.env.local`).
- *
- * חשוב (פרטיות — §11, הנחיות הארגון): אין להשתמש בנתוני לקוחות אמיתיים.
- * מספר הטלפון כאן הוא מספר בדיקה מומצא בעליל (אינו מספר ישראלי אמיתי
- * שהוקצה לאדם), ונמחק מהמסד בסיום הבדיקה (afterAll/finally).
- *
- * Opt-in (2.17): רצה רק עם RUN_DB_TESTS=1 (למשל `RUN_DB_TESTS=1 npx vitest run lib/actions/contact.integration.test.ts`)
- * וגם DATABASE_URL מוגדר; אחרת מדולגת — `npx vitest run` רגיל לא נוגע במסד הנתונים.
+ * בדיקת אינטגרציה (19.16): `submitContactForm` -> `buildLeadTemplateValues` -> `sendLeadToOwner` האמיתי,
+ * כשהגבולות החיצוניים מוקמים: Prisma (בזיכרון בלבד), `sendTemplatedMessage` (ללא Twilio/Meta) ו-headers.
+ * אין חיבור למסד הנתונים (לא Neon) ואין שליחה אמיתית; נתוני דמה בלבד.
+ * הטופס אינו יוצר Client: כל שימוש ב-`prisma.client.*` נכשל.
  */
-import { config as loadEnv } from "dotenv";
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const dbTestsEnabled = process.env.RUN_DB_TESTS === "1";
-// .env.local נטען רק כשהבדיקה הופעלה במפורש (quiet — ללא הדפסה)
-if (dbTestsEnabled) loadEnv({ path: ".env.local", quiet: true });
+const db = vi.hoisted(() => {
+  const forbid = () =>
+    vi.fn(() => {
+      throw new Error("prisma.client must never be called by the contact form");
+    });
+  return {
+    client: { create: forbid(), update: forbid(), upsert: forbid(), findUnique: forbid() },
+    message: { create: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+  };
+});
 
-const hasDatabaseUrl = Boolean(process.env.DATABASE_URL);
+vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
+vi.mock("next/headers", () => ({ headers: vi.fn() }));
+vi.mock("@/lib/followups/admin-recipient", () => ({ getAdminWhatsAppRecipient: vi.fn() }));
+vi.mock("@/lib/whatsapp/send-with-template", () => ({ sendTemplatedMessage: vi.fn() }));
 
-describe.skipIf(!dbTestsEnabled || !hasDatabaseUrl)("submitContactForm (integration, real DB)", () => {
-  // מספר בדיקה מומצא בעליל — אינו שייך ללקוחה אמיתית.
-  const FAKE_TEST_PHONE = "0501110099";
+import { headers } from "next/headers";
+import { getAdminWhatsAppRecipient } from "@/lib/followups/admin-recipient";
+import { sendTemplatedMessage } from "@/lib/whatsapp/send-with-template";
+import { submitContactForm } from "./contact";
 
-  afterAll(async () => {
-    const { prisma } = await import("@/lib/db/prisma");
-    await prisma.client.deleteMany({ where: { phone: FAKE_TEST_PHONE } });
-    await prisma.$disconnect();
+const sendMock = vi.mocked(sendTemplatedMessage);
+const FAKE_PHONE = "0501110099";
+const OWNER = "+972501110000";
+
+type Input = Parameters<typeof submitContactForm>[0];
+const form = (o: Record<string, unknown> = {}): Input =>
+  ({
+    name: "דנה בדיקה",
+    phone: FAKE_PHONE,
+    treatmentId: "טיפול פנים",
+    note: "הערה",
+    website: "",
+    ...o,
+  }) as Input;
+
+let n = 0;
+beforeEach(() => {
+  vi.resetAllMocks();
+  for (const fn of Object.values(db.client)) {
+    fn.mockImplementation(() => {
+      throw new Error("prisma.client must never be called by the contact form");
+    });
+  }
+  n += 1;
+  vi.mocked(headers).mockResolvedValue(
+    new Headers({ "x-vercel-forwarded-for": `10.7.${Math.floor(n / 250)}.${n % 250}` }) as never
+  );
+  db.message.create.mockResolvedValue({ id: "msg-1" });
+  db.message.count.mockResolvedValue(0);
+  db.message.findFirst.mockResolvedValue(null);
+  sendMock.mockResolvedValue({ ok: true } as never);
+  vi.mocked(getAdminWhatsAppRecipient).mockReturnValue(OWNER);
+  vi.stubEnv("LEAD_HASH_SECRET", "");
+  vi.stubEnv("WHATSAPP_MODE", "real");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("submitContactForm (integration, mocked boundaries)", () => {
+  it("מצב real: נשלחת הודעה אחת לבעלים עם ערכי התבנית, ו-Client לא נוצר", async () => {
+    const r = await submitContactForm(form());
+    expect(r).toEqual({ ok: true });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0]).toMatchObject({
+      to: OWNER,
+      templateName: "admin_new_lead",
+      values: {
+        leadName: "דנה בדיקה",
+        leadPhone: FAKE_PHONE,
+        leadTreatment: "טיפול פנים",
+        leadNote: "הערה",
+      },
+    });
+    for (const fn of Object.values(db.client)) expect(fn).not.toHaveBeenCalled();
   });
 
-  it("יוצר לקוח חדש בפעם הראשונה, ומעדכן (ולא משכפל) באותו טלפון בפעם השנייה", async () => {
-    const { prisma } = await import("@/lib/db/prisma");
-    const { submitContactForm } = await import("@/lib/actions/contact");
+  it("יומן Message לא מכיל PII (content/clientId ריקים)", async () => {
+    await submitContactForm(form());
+    const data = db.message.create.mock.calls[0][0].data;
+    expect(data.clientId).toBeNull();
+    expect(data).not.toHaveProperty("content");
+    expect(JSON.stringify(data)).not.toContain(FAKE_PHONE);
+  });
 
-    // ודא שאין שארית מבדיקה קודמת שנכשלה
-    await prisma.client.deleteMany({ where: { phone: FAKE_TEST_PHONE } });
+  it("תקרה יומית שהושגה: ok:false + fallback, בלי שליחה", async () => {
+    db.message.count.mockResolvedValue(20);
+    const r = await submitContactForm(form());
+    expect(r).toMatchObject({ ok: false, fallback: true });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
 
-    const firstResult = await submitContactForm({
-      name: "לקוחת בדיקה ראשונה",
-      phone: FAKE_TEST_PHONE,
-      treatmentId: "",
-      note: "",
-      marketingConsent: false,
-    });
+  it("אין נמען: ok:false + fallback", async () => {
+    vi.mocked(getAdminWhatsAppRecipient).mockReturnValue(null);
+    const r = await submitContactForm(form());
+    expect(r).toMatchObject({ ok: false, fallback: true });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
 
-    expect(firstResult.ok).toBe(true);
+  it("כשל קבוע של התבנית: ok:false + fallback, ניסיון יחיד", async () => {
+    sendMock.mockResolvedValue({ ok: false, errorCode: "no_approved_template" } as never);
+    const r = await submitContactForm(form());
+    expect(r).toMatchObject({ ok: false, fallback: true });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+  });
 
-    const afterFirst = await prisma.client.findUnique({
-      where: { phone: FAKE_TEST_PHONE },
-    });
+  it("mock (WHATSAPP_MODE לא real): לא נשלח; בטסט ok:true, ושורת MOCK אחת", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    const r = await submitContactForm(form());
+    expect(r).toEqual({ ok: true });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(db.message.create).toHaveBeenCalledTimes(1);
+    expect(db.message.create.mock.calls[0][0].data.status).toBe("MOCK");
+  });
 
-    expect(afterFirst).not.toBeNull();
-    expect(afterFirst?.source).toBe("landing_page");
-    expect(afterFirst?.firstName).toBe("לקוחת");
-    expect(afterFirst?.lastName).toBe("בדיקה ראשונה");
+  it("mock בפרודקשן: ok:false + fallback", async () => {
+    vi.stubEnv("WHATSAPP_MODE", "mock");
+    vi.stubEnv("NODE_ENV", "production");
+    const r = await submitContactForm(form());
+    expect(r).toMatchObject({ ok: false, fallback: true });
+  });
 
-    const secondResult = await submitContactForm({
-      name: "לקוחת בדיקה מעודכנת",
-      phone: FAKE_TEST_PHONE,
-      treatmentId: "",
-      note: "הערה מעודכנת",
-      marketingConsent: true,
-    });
+  it("dedupe (עם LEAD_HASH_SECRET): פנייה כפולה נראית כהצלחה ולא נשלחת שוב", async () => {
+    vi.stubEnv("LEAD_HASH_SECRET", "test-secret-not-real");
+    db.message.findFirst.mockResolvedValue({ createdAt: new Date() });
+    const r = await submitContactForm(form());
+    expect(r).toStrictEqual({ ok: true });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
 
-    expect(secondResult.ok).toBe(true);
-
-    const allMatching = await prisma.client.findMany({
-      where: { phone: FAKE_TEST_PHONE },
-    });
-
-    // אין כפילות — עדיין רשומה יחידה
-    expect(allMatching).toHaveLength(1);
-
-    const afterSecond = allMatching[0];
-    expect(afterSecond.id).toBe(afterFirst!.id);
-    expect(afterSecond.firstName).toBe("לקוחת");
-    expect(afterSecond.lastName).toBe("בדיקה מעודכנת");
-    expect(afterSecond.note).toBe("הערה מעודכנת");
-    expect(afterSecond.marketingConsentChannel).toBe("landing_page");
-    expect(afterSecond.marketingConsentAt).not.toBeNull();
-    expect(afterSecond.source).toBe("landing_page");
+  it("כשל DB ביומן ההודעות: ok:false + fallback, לא נזרק", async () => {
+    db.message.create.mockRejectedValue(new Error("db down"));
+    const r = await submitContactForm(form());
+    expect(r).toMatchObject({ ok: false, fallback: true });
   });
 });

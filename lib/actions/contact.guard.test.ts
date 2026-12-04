@@ -1,98 +1,125 @@
 /**
- * בדיקות יחידה ל-`submitContactForm` (משימה 18.4) — ללא מסד נתונים אמיתי.
- * Prisma ו-`next/headers` מוקמים. הערכי טלפון/שם הם מדומים בלבד.
+ * בדיקות יחידה ל-`submitContactForm` (משימות 19.7, 19.16) — ללא DB וללא שליחה אמיתית.
+ * `sendLeadToOwner` ו-`next/headers` מוקמים; Prisma מוקם כך שכל שימוש ב-`client.*` נכשל.
+ * נתוני דמה בלבד.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-vi.mock("@/lib/db/prisma", () => ({
-  prisma: {
+const noClientDb = vi.hoisted(() => {
+  const forbid = () =>
+    vi.fn(() => {
+      throw new Error("prisma.client must never be called by the contact form");
+    });
+  return {
     client: {
-      findUnique: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
+      create: forbid(),
+      update: forbid(),
+      upsert: forbid(),
+      findUnique: forbid(),
+      findFirst: forbid(),
     },
-  },
-}));
+  };
+});
 
-vi.mock("next/headers", () => ({
-  headers: vi.fn(),
-}));
+vi.mock("@/lib/db/prisma", () => ({ prisma: noClientDb }));
+vi.mock("next/headers", () => ({ headers: vi.fn() }));
+vi.mock("@/lib/leads/send-lead-to-owner", () => ({ sendLeadToOwner: vi.fn() }));
 
-import { prisma } from "@/lib/db/prisma";
 import { headers } from "next/headers";
+import { sendLeadToOwner } from "@/lib/leads/send-lead-to-owner";
+import { buildLeadTemplateValues } from "@/lib/leads/lead-message-values";
 import { submitContactForm } from "./contact";
 import { CONTACT_NAME_MAX_LENGTH, CONTACT_NOTE_MAX_LENGTH } from "@/lib/validations/contact";
 
-const db = vi.mocked(prisma.client);
 const headersMock = vi.mocked(headers);
+const sender = vi.mocked(sendLeadToOwner);
 
 const FAKE_PHONE = "0501110099";
+const VALIDATION_MESSAGE = "נא לתקן את השדות המסומנים ולנסות שוב.";
+const SEND_FAILED_MESSAGE = "אירעה שגיאה בשליחת הפרטים. נא לפנות אלינו ישירות דרך WhatsApp.";
+const RATE_MESSAGE = "נשלחו יותר מדי בקשות. נא לנסות שוב מאוחר יותר.";
 
-function validInput(overrides: Record<string, unknown> = {}) {
+type Input = Parameters<typeof submitContactForm>[0];
+
+function validInput(overrides: Record<string, unknown> = {}): Input {
   return {
     name: "לקוחה בדיקה",
     phone: FAKE_PHONE,
     treatmentId: "",
     note: "",
-    marketingConsent: false,
     website: "",
     ...overrides,
-  } as Parameters<typeof submitContactForm>[0];
+  } as Input;
 }
 
-/** IP שונה לכל בדיקה כדי שמונה ההגבלה לא ישפיע בין בדיקות */
-let ipCounter = 0;
-function useFreshIp() {
-  ipCounter += 1;
-  const ip = `10.0.${Math.floor(ipCounter / 250)}.${ipCounter % 250}`;
+function setIp(ip: string) {
   headersMock.mockResolvedValue(
     new Headers({ "x-vercel-forwarded-for": ip }) as unknown as Awaited<ReturnType<typeof headers>>
   );
 }
 
-const existingClient = (marketingConsentChannel: string) => ({
-  id: "client-1",
-  marketingConsentChannel,
-});
+let ipCounter = 0;
+function useFreshIp() {
+  ipCounter += 1;
+  setIp(`10.0.${Math.floor(ipCounter / 250)}.${ipCounter % 250}`);
+}
+
+function expectNoClientDb() {
+  for (const fn of Object.values(noClientDb.client)) expect(fn).not.toHaveBeenCalled();
+}
 
 beforeEach(() => {
   vi.resetAllMocks();
-  db.findUnique.mockResolvedValue(null as never);
-  db.create.mockResolvedValue({} as never);
-  db.update.mockResolvedValue({} as never);
+  for (const fn of Object.values(noClientDb.client)) {
+    fn.mockImplementation(() => {
+      throw new Error("prisma.client must never be called by the contact form");
+    });
+  }
+  sender.mockResolvedValue({ delivered: true, reason: "sent" });
   useFreshIp();
 });
 
-describe("submitContactForm — honeypot (18.4)", () => {
-  it("שדה website מלא → הצלחה מדומה בלי שום פעולת DB", async () => {
-    const result = await submitContactForm(validInput({ website: "http://spam.example" }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
+describe("submitContactForm - honeypot", () => {
+  it("website מלא: הצלחה מדומה בלי שולח ובלי DB", async () => {
+    const result = await submitContactForm(validInput({ website: "http://spam.example" }));
     expect(result).toEqual({ ok: true });
-    expect(db.findUnique).not.toHaveBeenCalled();
-    expect(db.create).not.toHaveBeenCalled();
-    expect(db.update).not.toHaveBeenCalled();
+    expect(sender).not.toHaveBeenCalled();
+    expectNoClientDb();
   });
 
-  it("honeypot מלא גובר גם על קלט לא תקין — התשובה זהה להצלחה", async () => {
-    const result = await submitContactForm(
-      validInput({ website: "bot", phone: "123", name: "" })
-    );
+  it("honeypot מלא גובר גם על קלט לא תקין", async () => {
+    const result = await submitContactForm(validInput({ website: "bot", phone: "123", name: "" }));
     expect(result).toEqual({ ok: true });
-    expect(db.create).not.toHaveBeenCalled();
+    expect(sender).not.toHaveBeenCalled();
   });
 });
 
-describe("submitContactForm — קלט וגבולות (18.4)", () => {
-  it("קלט שאינו אובייקט → שגיאה כללית בלי DB", async () => {
-    const result = await submitContactForm(null as unknown as Parameters<typeof submitContactForm>[0]);
-    expect(result.ok).toBe(false);
-    expect(db.findUnique).not.toHaveBeenCalled();
+describe("submitContactForm - ולידציה: אין שליחה", () => {
+  it("קלט שאינו אובייקט", async () => {
+    const result = await submitContactForm(null as unknown as Input);
+    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(sender).not.toHaveBeenCalled();
   });
 
-  it("שדה שאינו מחרוזת → שגיאה כללית בלי DB", async () => {
+  it("שדה שאינו מחרוזת", async () => {
     const result = await submitContactForm(validInput({ name: 42 }));
-    expect(result).toEqual({ ok: false, message: "נא לתקן את השדות המסומנים ולנסות שוב." });
-    expect(db.create).not.toHaveBeenCalled();
+    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(sender).not.toHaveBeenCalled();
+  });
+
+  it("טלפון לא תקין", async () => {
+    const result = await submitContactForm(validInput({ phone: "12345" }));
+    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(sender).not.toHaveBeenCalled();
+  });
+
+  it("שם ריק", async () => {
+    expect((await submitContactForm(validInput({ name: "   " }))).ok).toBe(false);
+    expect(sender).not.toHaveBeenCalled();
   });
 
   it("שם של 81 תווים נדחה, ללא חיתוך שקט", async () => {
@@ -100,7 +127,7 @@ describe("submitContactForm — קלט וגבולות (18.4)", () => {
       validInput({ name: "א".repeat(CONTACT_NAME_MAX_LENGTH + 1) })
     );
     expect(result.ok).toBe(false);
-    expect(db.create).not.toHaveBeenCalled();
+    expect(sender).not.toHaveBeenCalled();
   });
 
   it("הערה של 501 תווים נדחית", async () => {
@@ -108,195 +135,109 @@ describe("submitContactForm — קלט וגבולות (18.4)", () => {
       validInput({ note: "ב".repeat(CONTACT_NOTE_MAX_LENGTH + 1) })
     );
     expect(result.ok).toBe(false);
-    expect(db.create).not.toHaveBeenCalled();
-  });
-
-  it("רווחים בקצוות של שם נחתכים לפני השמירה", async () => {
-    const result = await submitContactForm(validInput({ name: "   דנה   כהן   " }));
-
-    expect(result).toEqual({ ok: true });
-    expect(db.create).toHaveBeenCalledTimes(1);
-    const data = db.create.mock.calls[0][0].data;
-    expect(data.firstName).toBe("דנה");
-    expect(data.lastName).toBe("כהן");
+    expect(sender).not.toHaveBeenCalled();
   });
 });
 
-describe("submitContactForm — לקוח/ה קיימ/ת: בלי דריסה (18.4)", () => {
-  it("לקוח/ה קיימ/ת עם שם/הערה/מקור שונים → אף שדה לא נכתב", async () => {
-    db.findUnique.mockResolvedValue(existingClient("whatsapp") as never);
-
-    const result = await submitContactForm(
-      validInput({ name: "שם אחר לגמרי", note: "הערה חדשה", treatmentId: "טיפול פנים" })
-    );
-
-    expect(result).toEqual({ ok: true });
-    expect(db.create).not.toHaveBeenCalled();
-    expect(db.update).not.toHaveBeenCalled();
-  });
-
-  it("קיימ/ת עם ערוץ קיים וה-checkbox לא מסומן → ללא שינוי ערוץ או חותמת", async () => {
-    db.findUnique.mockResolvedValue(existingClient("whatsapp") as never);
-
-    const result = await submitContactForm(validInput({ marketingConsent: false }));
+describe("submitContactForm - שליחה לבעלים", () => {
+  it("טופס תקין: שולח פעם אחת עם הערכים המחוטאים מ-buildLeadTemplateValues, ומחזיר ok:true", async () => {
+    const raw = {
+      name: "דנה   כהן",
+      phone: "+972 50-111-0099",
+      treatmentId: "טיפול פנים",
+      note: "שלום\nראו http://evil.example {{1}}",
+    };
+    const result = await submitContactForm(validInput({ ...raw, name: `   ${raw.name}   ` }));
 
     expect(result).toEqual({ ok: true });
-    expect(db.update).not.toHaveBeenCalled();
+    expect(sender).toHaveBeenCalledTimes(1);
+    const expected = buildLeadTemplateValues(raw);
+    expect(sender.mock.calls[0][0]).toEqual(expected);
+    expect(expected.leadPhone).toBe(FAKE_PHONE);
+    expect(sender.mock.calls[0][0].leadNote).not.toMatch(/http|\{\{|\n/);
+    expectNoClientDb();
   });
 
-  it("קיימ/ת עם ערוץ whatsapp וה-checkbox מסומן → לא דורסים ערוץ/חותמת", async () => {
-    db.findUnique.mockResolvedValue(existingClient("whatsapp") as never);
+  it("treatmentId של other: 'לא צוין'", async () => {
+    await submitContactForm(validInput({ treatmentId: "other" }));
+    expect(sender.mock.calls[0][0].leadTreatment).toBe("לא צוין");
+  });
 
+  it("marketingConsent שנשאר בקלט מתעלמים ממנו: לא נדחה ולא מגיע לשולח", async () => {
     const result = await submitContactForm(validInput({ marketingConsent: true }));
-
     expect(result).toEqual({ ok: true });
-    expect(db.update).not.toHaveBeenCalled();
+    expect(JSON.stringify(sender.mock.calls[0][0])).not.toMatch(/marketing/i);
+    expect(await submitContactForm(validInput({ marketingConsent: "yes" }))).toEqual({ ok: true });
   });
 
-  it("קיימ/ת עם none וה-checkbox מסומן → landing_page וחותמת חדשה", async () => {
-    db.findUnique.mockResolvedValue(existingClient("none") as never);
+  it.each(["daily_cap", "send_failed", "no_recipient"] as const)(
+    "delivered:false (%s) -> ok:false עם fallback:true",
+    async (reason) => {
+      sender.mockResolvedValue({ delivered: false, reason });
+      const result = await submitContactForm(validInput());
+      expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
+    }
+  );
 
-    const before = Date.now();
-    const result = await submitContactForm(validInput({ marketingConsent: true }));
-
-    expect(result).toEqual({ ok: true });
-    expect(db.update).toHaveBeenCalledTimes(1);
-    const args = db.update.mock.calls[0][0];
-    expect(args.where).toEqual({ id: "client-1" });
-    expect(args.data.marketingConsentChannel).toBe("landing_page");
-    expect(args.data.marketingConsentAt).toBeInstanceOf(Date);
-    expect((args.data.marketingConsentAt as Date).getTime()).toBeGreaterThanOrEqual(before);
-    expect(db.create).not.toHaveBeenCalled();
+  it("duplicate (delivered:true) נראה לגולשת כהצלחה זהה", async () => {
+    sender.mockResolvedValue({ delivered: true, reason: "duplicate" });
+    expect(await submitContactForm(validInput())).toStrictEqual({ ok: true });
   });
 
-  it("קיימ/ת עם none וה-checkbox לא מסומן → אין כתיבה", async () => {
-    db.findUnique.mockResolvedValue(existingClient("none") as never);
-
-    const result = await submitContactForm(validInput({ marketingConsent: false }));
-
-    expect(result).toEqual({ ok: true });
-    expect(db.update).not.toHaveBeenCalled();
-  });
-
-  it("מירוץ P2002 בזמן יצירה → מטופל כקיימ/ת, בלי החלפת פרטים", async () => {
-    db.findUnique
-      .mockResolvedValueOnce(null as never)
-      .mockResolvedValueOnce(existingClient("none") as never);
-    db.create.mockRejectedValue({ code: "P2002" });
-
-    const result = await submitContactForm(validInput({ marketingConsent: true }));
-
-    expect(result).toEqual({ ok: true });
-    expect(db.update).toHaveBeenCalledTimes(1);
-    expect(db.update.mock.calls[0][0].data.marketingConsentChannel).toBe("landing_page");
-    expect(db.update.mock.calls[0][0].data).not.toHaveProperty("firstName");
-    expect(db.update.mock.calls[0][0].data).not.toHaveProperty("note");
-  });
-});
-
-describe("submitContactForm — לקוח/ה חדש/ה", () => {
-  it("יצירה עם הסכמה → landing_page וחותמת; source של landing_page", async () => {
-    const result = await submitContactForm(validInput({ marketingConsent: true }));
-
-    expect(result).toEqual({ ok: true });
-    const data = db.create.mock.calls[0][0].data;
-    expect(data.marketingConsentChannel).toBe("landing_page");
-    expect(data.marketingConsentAt).toBeInstanceOf(Date);
-    expect(data.source).toBe("landing_page");
-    expect(data.phone).toBe(FAKE_PHONE);
-  });
-
-  it("יצירה בלי הסכמה → none וחותמת null", async () => {
-    await submitContactForm(validInput({ marketingConsent: false }));
-
-    const data = db.create.mock.calls[0][0].data;
-    expect(data.marketingConsentChannel).toBe("none");
-    expect(data.marketingConsentAt).toBeNull();
-  });
-
-  it("טיפול מבוקש מתפריט נכנס לראש ההערה; 'other' לא נכנס", async () => {
-    await submitContactForm(validInput({ treatmentId: "טיפול פנים", note: "שלום" }));
-    expect(db.create.mock.calls[0][0].data.note).toBe("טיפול מבוקש: טיפול פנים\nשלום");
-    expect(db.create.mock.calls[0][0].data.requestedTreatmentId).toBeNull();
-
-    await submitContactForm(validInput({ treatmentId: "other", note: "" }));
-    expect(db.create.mock.calls[1][0].data.note).toBeNull();
-  });
-
-  it("תשובת ההצלחה זהה בדיוק לקיימ/ת ולחדש/ה", async () => {
-    const created = await submitContactForm(validInput({ phone: "0501110011" }));
-    db.findUnique.mockResolvedValue(existingClient("whatsapp") as never);
-    const existing = await submitContactForm(validInput({ phone: "0501110022" }));
-
-    expect(created).toStrictEqual({ ok: true });
-    expect(existing).toStrictEqual({ ok: true });
-  });
-
-  it("שגיאת DB שאינה P2002 → הודעה כללית בעברית ללא פרטי PII", async () => {
-    db.create.mockRejectedValue(new Error("connection lost for 0501110099"));
-
+  it("mock_mode בפרודקשן: ok:false + fallback:true", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    sender.mockResolvedValue({ delivered: false, reason: "mock_mode" });
     const result = await submitContactForm(validInput());
+    expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
+  });
 
-    expect(result).toEqual({
-      ok: false,
-      message: "אירעה שגיאה בשליחת הפרטים. נא לנסות שוב מאוחר יותר.",
-    });
+  it.each(["development", "test"])("mock_mode ב-%s: ok:true", async (env) => {
+    vi.stubEnv("NODE_ENV", env);
+    sender.mockResolvedValue({ delivered: false, reason: "mock_mode" });
+    expect(await submitContactForm(validInput())).toEqual({ ok: true });
+  });
+
+  it("שולח שזורק -> ok:false, לא נזרק, ללא PII בתשובה", async () => {
+    sender.mockRejectedValue(new Error(`boom ${FAKE_PHONE}`));
+    const result = await submitContactForm(validInput());
+    expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
     expect(JSON.stringify(result)).not.toContain(FAKE_PHONE);
   });
 });
 
-describe("submitContactForm — הגבלת קצב לפי IP (18.4)", () => {
-  it("5 בקשות תקינות מאותו IP מאושרות, ה-6 נחסמת בלי DB", async () => {
-    headersMock.mockResolvedValue(
-      new Headers({ "x-vercel-forwarded-for": "172.16.9.1" }) as unknown as Awaited<ReturnType<typeof headers>>
-    );
-
+describe("submitContactForm - הגבלת קצב לפי IP", () => {
+  it("5 בקשות תקינות מאושרות, ה-6 נחסמת בלי שליחה", async () => {
+    setIp("172.16.9.1");
     for (let i = 0; i < 5; i += 1) {
-      const ok = await submitContactForm(validInput({ phone: `05011100${10 + i}` }));
-      expect(ok).toEqual({ ok: true });
+      expect(await submitContactForm(validInput())).toEqual({ ok: true });
     }
-    const createCallsBefore = db.create.mock.calls.length;
+    expect(sender).toHaveBeenCalledTimes(5);
 
-    const blocked = await submitContactForm(validInput({ phone: "0501110099" }));
-
-    expect(blocked).toEqual({
-      ok: false,
-      message: "נשלחו יותר מדי בקשות. נא לנסות שוב מאוחר יותר.",
-    });
-    expect(db.create.mock.calls.length).toBe(createCallsBefore);
+    const blocked = await submitContactForm(validInput());
+    expect(blocked).toEqual({ ok: false, message: RATE_MESSAGE });
+    expect(sender).toHaveBeenCalledTimes(5);
   });
 
   it("IP אחר אינו מושפע מחסימה של IP קודם", async () => {
-    headersMock.mockResolvedValue(
-      new Headers({ "x-vercel-forwarded-for": "172.16.9.2" }) as unknown as Awaited<ReturnType<typeof headers>>
-    );
-    for (let i = 0; i < 6; i += 1) {
-      await submitContactForm(validInput({ phone: `05011100${20 + i}` }));
-    }
-
-    headersMock.mockResolvedValue(
-      new Headers({ "x-vercel-forwarded-for": "172.16.9.3" }) as unknown as Awaited<ReturnType<typeof headers>>
-    );
-    expect(await submitContactForm(validInput({ phone: "0501110030" }))).toEqual({ ok: true });
+    setIp("172.16.9.2");
+    for (let i = 0; i < 6; i += 1) await submitContactForm(validInput());
+    setIp("172.16.9.3");
+    expect(await submitContactForm(validInput())).toEqual({ ok: true });
   });
 
   it("בקשות שנדחו בוולידציה או honeypot אינן נספרות במכסה", async () => {
-    headersMock.mockResolvedValue(
-      new Headers({ "x-vercel-forwarded-for": "172.16.9.4" }) as unknown as Awaited<ReturnType<typeof headers>>
-    );
+    setIp("172.16.9.4");
     for (let i = 0; i < 10; i += 1) {
       await submitContactForm(validInput({ name: "" }));
       await submitContactForm(validInput({ website: "bot" }));
     }
-
-    expect(await submitContactForm(validInput({ phone: "0501110040" }))).toEqual({ ok: true });
+    expect(await submitContactForm(validInput())).toEqual({ ok: true });
   });
 
-  it("ללא IP ניתן לקביעה (למשל פיתוח מקומי) → אין הגבלה, והשגיאה לא נזרקת", async () => {
+  it("ללא IP ניתן לקביעה: אין הגבלה, והשגיאה לא נזרקת", async () => {
     headersMock.mockRejectedValue(new Error("headers unavailable"));
-
     for (let i = 0; i < 6; i += 1) {
-      expect(await submitContactForm(validInput({ phone: `05011100${50 + i}` }))).toEqual({ ok: true });
+      expect(await submitContactForm(validInput())).toEqual({ ok: true });
     }
   });
 });

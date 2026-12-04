@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   validateContactForm,
   isContactFormValid,
@@ -17,6 +16,7 @@ import {
 } from "@/lib/validations/contact";
 import { submitContactForm } from "@/lib/actions/contact";
 import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
+import { CLINIC_WHATSAPP_URL } from "@/lib/whatsapp/template-definitions";
 
 export type ContactFormTreatmentOption = {
   id: string;
@@ -36,7 +36,6 @@ const INITIAL_VALUES: ContactFormValues = {
   phone: "",
   treatmentId: "",
   note: "",
-  marketingConsent: false,
   website: "",
 };
 
@@ -64,11 +63,10 @@ const FIELD_ERROR_CLASS = "text-caption text-error-light";
 /**
  * סקשן "טופס השארת פרטים" בדף הנחיתה (משימה 2.6+2.7).
  * ולידציה בצד לקוח כקו הגנה ראשון: שם וטלפון חובה, טלפון בפורמט ישראלי.
- * תיבת ההסכמה לדיוור אינה מסומנת מראש כברירת מחדל.
- *
- * השליחה מתבצעת ל-Server Action (`submitContactForm`) שיוצר/מעדכן רשומת
- * `Client` במסד הנתונים לפי מספר טלפון (upsert), עם `source="landing_page"`.
- * הולידציה חוזרת גם בצד השרת — אין לסמוך על ולידציית הלקוח בלבד.
+ * השליחה מתבצעת ל-Server Action (`submitContactForm`), שמעביר את הפנייה לבעלים
+ * בהודעת WhatsApp בלבד; הטופס אינו שומר רשומה במערכת.
+ * הולידציה חוזרת גם בצד השרת — אין לסמוך על ולידציית הדפדפן בלבד.
+ * בכשל עם `fallback` מוצג קישור לפנייה ישירה ב-WhatsApp של המרפאה.
  *
  * משימה 2.15 — יישום כיוון העיצוב "אטלייה נואר ושמפניה" (2.11):
  * - רצועת ink בין "אודות" (ink-raised) ל"פרטי קשר" (ink + קו שיער עליון).
@@ -86,13 +84,13 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
   const [errors, setErrors] = useState<ContactFormErrors>({});
   const [submitted, setSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitFallback, setSubmitFallback] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const nameId = useId();
   const phoneId = useId();
   const treatmentId = useId();
   const noteId = useId();
-  const consentId = useId();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,6 +104,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
     }
 
     setSubmitError(null);
+    setSubmitFallback(false);
     setIsSubmitting(true);
 
     try {
@@ -114,6 +113,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
       if (!result.ok) {
         setSubmitted(false);
         setSubmitError(result.message);
+        setSubmitFallback(result.fallback === true);
         return;
       }
 
@@ -244,7 +244,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                 className={`h-12 w-full min-w-0 appearance-none border pe-11 outline-none transition-colors [&>optgroup]:bg-ink-elevated [&>optgroup]:font-semibold [&>optgroup]:text-gold [&_option]:bg-ink-elevated [&_option]:font-normal [&_option]:text-champagne ${FIELD_CLASS}`}
               >
                 {/* האפשרויות נטענות מתפריט השירותים הסטטי (TREATMENT_MENU), מקובצות לפי קטגוריה.
-                    הערך הוא שם הטיפול (לא מזהה DB); הוא נשמר בהערת הליד בצד השרת. */}
+                    הערך הוא שם הטיפול (לא מזהה DB); הוא נשלח לבעלים בהודעת WhatsApp בצד השרת. */}
                 <option value="">בחרו טיפול (אופציונלי)</option>
                 {TREATMENT_MENU.map((category) => (
                   <optgroup key={category.id} label={category.title}>
@@ -295,39 +295,6 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
             )}
           </div>
 
-          {/*
-            שורת ההסכמה (2.17): ה-label עוטף את התיבה ואת הטקסט, כך שכל השורה — כולל
-            המרווח בין התיבה לטקסט — לחיצה, בגובה ≥44px (min-h-11 + py-2). htmlFor נשמר:
-            לחיצה על התיבה עצמה לא מופעלת פעמיים (היעד כבר בתוך הפקד המקושר).
-          */}
-          <div
-            data-contact-form-field
-            className="border-t border-hairline-dark pt-4 sm:col-span-2"
-          >
-            {/* champagne-muted על ink-raised 8.56:1 */}
-            <Label
-              htmlFor={consentId}
-              className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-(length:--type-caption) leading-(--type-caption-leading) font-normal text-champagne-muted"
-            >
-              {/* גבול התיבה gold-antique על ink-raised 5.58:1; מסומנת: ink על gold 9.00:1 */}
-              <Checkbox
-                id={consentId}
-                checked={values.marketingConsent}
-                onCheckedChange={(checked) =>
-                  setValues((prev) => ({
-                    ...prev,
-                    marketingConsent: checked === true,
-                  }))
-                }
-                className="mt-0.5 border-gold-antique focus-visible:border-gold-light focus-visible:ring-gold-light/50 data-[state=checked]:border-gold data-[state=checked]:bg-gold data-[state=checked]:text-ink"
-              />
-              <span>
-                אני מאשרת קבלת עדכונים ומבצעים בדיוור (SMS/וואטסאפ/אימייל). ניתן
-                להסיר הסכמה בכל עת.
-              </span>
-            </Label>
-          </div>
-
           {submitted && (
             <p
               role="status"
@@ -348,7 +315,20 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
             >
               {/* error-light על (error/10 מעל ink-raised) 6.38:1 */}
               <CircleAlert aria-hidden="true" className="mt-1 size-5 shrink-0" />
-              <span>{submitError}</span>
+              <span className="flex min-w-0 flex-col items-start gap-2">
+                <span>{submitError}</span>
+                {submitFallback && (
+                  <a
+                    href={CLINIC_WHATSAPP_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-contact-form-fallback
+                    className="inline-flex min-h-11 items-center font-medium text-gold-pale underline underline-offset-4 decoration-gold-antique hover:text-gold-light focus-visible:rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
+                  >
+                    לפנייה ישירה ב-WhatsApp
+                  </a>
+                )}
+              </span>
             </p>
           )}
 

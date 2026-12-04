@@ -31,6 +31,7 @@ import {
   formatReminderTime,
   stripLeadingTreatmentWord,
 } from "@/lib/whatsapp/template-values";
+import { buildLeadTemplateValues } from "@/lib/leads/lead-message-values";
 
 /** מועד תור פיקטיבי: 2026-11-25 10:00 שעון ישראל (יום רביעי). */
 const APPOINTMENT_AT = new Date("2026-11-25T08:00:00Z");
@@ -52,6 +53,13 @@ function sharedValues(firstName: string | null, treatmentName: string): Record<s
     offerLink: CLINIC_WHATSAPP_URL,
     openTaskCount: "3",
     signingUrl: "https://www.majida-beauty.online/sign/abc123",
+    // admin_new_lead (§19): ערכים כפי שמחזיר buildLeadTemplateValues (מחוטאים, שורה אחת)
+    ...buildLeadTemplateValues({
+      name: "דנה לוי",
+      phone: "0500000000",
+      treatmentId: "טיפול פנים",
+      note: "מעוניינת בתור\nבשבוע הבא",
+    }),
   };
 }
 
@@ -185,11 +193,15 @@ describe("רינדור תבניות WhatsApp (ערכים מציאותיים)", (
       "admin_daily_followups",
       "consent_signing_link",
       "appointment_confirmation",
+      "admin_new_lead",
     ]);
-    // admin_daily_followups מכילה את קישור הבעלים (ADMIN_TASKS_URL), ו-consent_signing_link מכילה
-    // קישור חתימה משתנה ({{2}}) ולא את קישור המרפאה — ראו בדיקות נפרדות
+    // admin_daily_followups מכילה את קישור הבעלים (ADMIN_TASKS_URL), consent_signing_link מכילה
+    // קישור חתימה משתנה ({{2}}), ו-admin_new_lead ללא קישור כלל — ראו בדיקות נפרדות
     const clinicLinkDefs = utilityDefs.filter(
-      (d) => d.name !== "admin_daily_followups" && d.name !== "consent_signing_link",
+      (d) =>
+        d.name !== "admin_daily_followups" &&
+        d.name !== "consent_signing_link" &&
+        d.name !== "admin_new_lead",
     );
     for (const def of clinicLinkDefs) {
       const rendered = render(def, sharedValues("דנה", "טיפול פנים"));
@@ -197,6 +209,42 @@ describe("רינדור תבניות WhatsApp (ערכים מציאותיים)", (
       expect(occurrences, def.name).toBe(1);
       expect(def.body.trim(), def.name).not.toMatch(/\{\{\d+\}\}$/);
     }
+  });
+
+  it("admin_new_lead (19.13): רינדור עם ערכים מחוטאים נשאר שורה אחת, ללא URL וללא placeholder", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "admin_new_lead")!;
+    const hostile = buildLeadTemplateValues({
+      name: "דנה\r\nלוי\t{{1}}",
+      phone: "050-000-0000",
+      treatmentId: "other",
+      note: "שלום\n\nבקרי ב-http://evil.example/x או www.evil.example או a@b.example   " + String.fromCharCode(0x2028) + " {{2}}",
+    });
+    const rendered = render(def, hostile);
+    expect(rendered).not.toMatch(/[\n\r\t]/);
+    expect(rendered).not.toContain(String.fromCharCode(0x2028));
+    expect(rendered).not.toContain(String.fromCharCode(0x2029));
+    expect(rendered).not.toMatch(/ {2,}/);
+    expect(rendered).not.toMatch(/\{\{|\}\}/);
+    expect(rendered).not.toMatch(/https?:\/\/|www\./i);
+    expect(rendered).not.toContain("evil.example");
+    expect(rendered).toContain("טיפול מבוקש: לא צוין.");
+    expect(rendered).toContain("טלפון: 0500000000.");
+    expect(rendered).toContain("[קישור הוסר]");
+    for (const key of def.variableMap) {
+      expect(hostile[key as keyof typeof hostile].trim(), key).not.toBe("");
+    }
+  });
+
+  it("admin_new_lead (19.13): הערה ארוכה נחתכת ועדיין שורה אחת", () => {
+    const def = TEMPLATE_DEFINITIONS.find((d) => d.name === "admin_new_lead")!;
+    const values = buildLeadTemplateValues({
+      name: "דנה לוי",
+      phone: "0500000000",
+      treatmentId: "טיפול פנים",
+      note: "א\n".repeat(500),
+    });
+    expect(values.leadNote.length).toBeLessThanOrEqual(200);
+    expect(render(def, values)).not.toMatch(/[\n\r\t]/);
   });
 
   it("consent_signing_link: מזריק את שם הלקוחה ואת קישור החתימה, בלי קישור המרפאה", () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isValidIsraeliPhone,
+  normalizeIsraeliPhone,
   validateContactForm,
   isContactFormValid,
   type ContactFormValues,
@@ -41,7 +42,6 @@ const baseValues: ContactFormValues = {
   phone: "0501234567",
   treatmentId: "",
   note: "",
-  marketingConsent: false,
 };
 
 describe("validateContactForm / isContactFormValid", () => {
@@ -66,5 +66,13 @@ describe("validateContactForm / isContactFormValid", () => {
   it("מחזיר שגיאה כאשר הטלפון ריק", () => {
     const errors = validateContactForm({ ...baseValues, phone: "" });
     expect(errors.phone).toBeDefined();
+  });
+});
+
+describe("normalizeIsraeliPhone", () => {
+  it("מנרמל פורמטים שונים ל-05XXXXXXXX", () => {
+    expect(normalizeIsraeliPhone("+972501234567")).toBe("0501234567");
+    expect(normalizeIsraeliPhone("972-50-123-4567")).toBe("0501234567");
+    expect(normalizeIsraeliPhone("050 123 4567")).toBe("0501234567");
   });
 });

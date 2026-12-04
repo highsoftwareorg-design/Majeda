@@ -155,6 +155,21 @@ export const TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
     },
     buttons: [],
   },
+  {
+    name: "admin_new_lead",
+    category: "UTILITY",
+    language: "he",
+    twilioType: "twilio/text",
+    body: `שלום, התקבלה פנייה חדשה מטופס יצירת הקשר באתר MAJIDA Beauté Center. שם הפונה: {{1}}. טלפון: {{2}}. טיפול מבוקש: {{3}}. הערה: {{4}}. מומלץ ליצור קשר בהקדם.`,
+    variableMap: ["leadName", "leadPhone", "leadTreatment", "leadNote"],
+    examples: {
+      "1": "דנה לוי",
+      "2": "050-0000000",
+      "3": "טיפול פנים",
+      "4": "מעוניינת בתור בשבוע הבא",
+    },
+    buttons: [],
+  },
 ];
 
 /** מחזיר הגדרה לפי שם תבנית, או undefined אם לא מוגדרת. */

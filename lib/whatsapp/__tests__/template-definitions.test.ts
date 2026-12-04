@@ -3,7 +3,7 @@
  * Task 14.3 — בדיקות ל-template-definitions.ts (מקור אמת יחיד לנוסחים).
  *
  * בודק:
- *  1. שבע התבניות מוגדרות (חמש + consent_signing_link + appointment_confirmation, §16.1),
+ *  1. שמונה התבניות מוגדרות (שבע קודמות + admin_new_lead, §19; 19.13),
  *     שמות ייחודיים, שפה he
  *  2. כל גוף מופיע במילולו ב-docs/whatsapp-templates.md (התאמה מלאה לנוסח)
  *  3. כל הגדרה עוברת validateTemplateDefinition ללא בעיות
@@ -32,8 +32,9 @@ import {
 const DOC_PATH = path.resolve(__dirname, "..", "..", "..", "docs", "whatsapp-templates.md");
 const DOC = fs.readFileSync(DOC_PATH, "utf8");
 
-describe("template-definitions: שבעה נוסחים מאושרים", () => {
-  it("מוגדרות בדיוק שבע תבניות בשמות הצפויים", () => {
+describe("template-definitions: שמונה נוסחים", () => {
+  it("מוגדרות בדיוק שמונה תבניות בשמות הצפויים", () => {
+    expect(TEMPLATE_DEFINITIONS).toHaveLength(8);
     expect(TEMPLATE_DEFINITIONS.map((d) => d.name)).toEqual([
       "appointment_reminder_24h",
       "appointment_reminder_3h",
@@ -42,6 +43,7 @@ describe("template-definitions: שבעה נוסחים מאושרים", () => {
       "admin_daily_followups",
       "consent_signing_link",
       "appointment_confirmation",
+      "admin_new_lead",
     ]);
   });
 
@@ -59,6 +61,7 @@ describe("template-definitions: שבעה נוסחים מאושרים", () => {
     expect(getTemplateDefinition("admin_daily_followups")?.category).toBe("UTILITY");
     expect(getTemplateDefinition("consent_signing_link")?.category).toBe("UTILITY");
     expect(getTemplateDefinition("appointment_confirmation")?.category).toBe("UTILITY");
+    expect(getTemplateDefinition("admin_new_lead")?.category).toBe("UTILITY");
   });
 
   it.each(TEMPLATE_DEFINITIONS.map((d) => ({ name: d.name, body: d.body })))(
@@ -185,6 +188,66 @@ describe("template-definitions: consent_signing_link ו-appointment_confirmation
       expect(def.body, name).not.toMatch(/\{\{\d+\}\}\s*\{\{\d+\}\}/);
       expect(def.body.length, name).toBeLessThanOrEqual(1024);
     }
+  });
+});
+
+describe("template-definitions: admin_new_lead (§19, 19.13)", () => {
+  const def = () => getTemplateDefinition("admin_new_lead")!;
+
+  it("UTILITY, he, twilio/text, ללא כפתורים", () => {
+    expect(def().category).toBe("UTILITY");
+    expect(def().language).toBe("he");
+    expect(def().twilioType).toBe("twilio/text");
+    expect(def().buttons).toEqual([]);
+  });
+
+  it("ארבעה משתנים רציפים לפי הסדר leadName, leadPhone, leadTreatment, leadNote", () => {
+    expect(def().variableMap).toEqual(["leadName", "leadPhone", "leadTreatment", "leadNote"]);
+    expect(extractPlaceholderIndexes(def().body)).toEqual([1, 2, 3, 4]);
+    expect(Object.keys(def().examples).sort()).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("אף משתנה לא בתחילת הגוף או בסופו, ואין משתנים צמודים", () => {
+    const body = def().body.trim();
+    expect(body).not.toMatch(/^\{\{\d+\}\}/);
+    expect(body).not.toMatch(/\{\{\d+\}\}$/);
+    expect(def().body).not.toMatch(/\{\{\d+\}\}\s*\{\{\d+\}\}/);
+    expect(def().body.length).toBeLessThanOrEqual(1024);
+  });
+
+  it("אין URL בגוף (לא wa.me, לא קישור בעלים)", () => {
+    expect(def().body).not.toMatch(/https?:\/\/|www\./i);
+    expect(def().body).not.toContain(CLINIC_WHATSAPP_URL);
+    expect(def().body).not.toContain(ADMIN_TASKS_URL);
+  });
+
+  it("ערכי הדוגמה פיקטיביים, לא ריקים, ללא שורה חדשה/טאב/4 רווחים", () => {
+    expect(def().examples).toEqual({
+      "1": "דנה לוי",
+      "2": "050-0000000",
+      "3": "טיפול פנים",
+      "4": "מעוניינת בתור בשבוע הבא",
+    });
+    for (const value of Object.values(def().examples)) {
+      expect(value.trim()).not.toBe("");
+      expect(value).not.toMatch(/[\n\r\t]/);
+      expect(value).not.toContain("    ");
+    }
+  });
+
+  it("הנוסח זהה מילולית לנוסח המאושר בהחלטה 3 ומופיע במסמך", () => {
+    expect(def().body).toBe(
+      "שלום, התקבלה פנייה חדשה מטופס יצירת הקשר באתר MAJIDA Beauté Center. שם הפונה: {{1}}. טלפון: {{2}}. טיפול מבוקש: {{3}}. הערה: {{4}}. מומלץ ליצור קשר בהקדם.",
+    );
+    expect(DOC.includes(def().body)).toBe(true);
+  });
+
+  it("validateTemplateDefinition מחזיר מערך ריק", () => {
+    expect(validateTemplateDefinition(def())).toEqual([]);
+  });
+
+  it("נוסח הגיבוי admin_new_lead_v2 אינו בקוד (תיעוד בלבד)", () => {
+    expect(getTemplateDefinition("admin_new_lead_v2")).toBeUndefined();
   });
 });
 
