@@ -26,6 +26,7 @@ import {
   buildContentVariables,
   sanitizeContentValue,
 } from "./twilio";
+import { safeErrorLabel } from "./safe-error-label";
 
 /** ערכים סמנטיים (מפתחות כמו firstName, treatment, date, time, address). רק המפתחות ב-variableMap נשלחים. */
 export type TemplateValues = Record<string, string | null | undefined>;
@@ -166,7 +167,9 @@ export async function sendTemplatedMessage(
     if (err instanceof ContentVariablesError) {
       return fail(messageId, INVALID_TEMPLATE_VALUES_CODE, INVALID_TEMPLATE_VALUES_MESSAGE);
     }
-    // שגיאת Twilio (כבר מסומנת FAILED ב-TwilioWhatsAppService — markFailed לא דורס) או שגיאה אחרת
+    // שגיאת Twilio (כבר מסומנת FAILED ב-TwilioWhatsAppService — markFailed לא דורס) או שגיאה אחרת.
+    // לוג אבחוני בלי PII (שם/קוד/סטטוס בלבד) — כדי שאפשר יהיה להבין "send_error" בפרודקשן.
+    console.warn("[whatsapp/send] השליחה נכשלה:", safeErrorLabel(err));
     return fail(messageId, SEND_ERROR_CODE, SEND_ERROR_MESSAGE);
   }
 }
