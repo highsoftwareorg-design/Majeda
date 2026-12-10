@@ -4,13 +4,13 @@ import { Logo } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import { HERO_CONTENT, HERO_IMAGE } from "@/lib/landing/hero-content";
 
-/** תגיות השירותים שמוצגות מתחת להבטחה (מופרדות בנקודה אמצעית). */
-const SERVICE_TAGS = ["פנים", "גוף", "שיער", "ציפורניים"];
-
-/** הכותרת מפוצלת למילה אחרונה (מוצגת נטוייה ב-em) ולשאר הטקסט. */
+/**
+ * הכותרת מפוצלת למילים; כל מילה עטופה ב-<span data-hero-word> (משימה 22.21), והמילה האחרונה
+ * נטויה ב-em. הרווחים בין המילים הם טקסט אמיתי (" ") מחוץ לספאנים, כך ש-textContent של ה-h1
+ * זהה ל-HERO_CONTENT.title ושם הנגישות לא משתנה.
+ */
 const HERO_TITLE_WORDS = HERO_CONTENT.title.split(" ");
-const HERO_TITLE_LEAD = HERO_TITLE_WORDS.slice(0, -1).join(" ");
-const HERO_TITLE_LAST = HERO_TITLE_WORDS[HERO_TITLE_WORDS.length - 1];
+const HERO_TITLE_LAST_INDEX = HERO_TITLE_WORDS.length - 1;
 
 /**
  * אזור הפתיחה (Hero) של דף הנחיתה.
@@ -18,20 +18,21 @@ const HERO_TITLE_LAST = HERO_TITLE_WORDS[HERO_TITLE_WORDS.length - 1];
  * משימה 2.2: כותרת, משפט הבטחה וכפתור CTA "לקביעת תור".
  * כפתור ה-WhatsApp הצף ממומש ברכיב נפרד (WhatsAppFloatingButton) ומוצג ברמת העמוד.
  *
- * משימה 2.12 — יישום כיוון העיצוב "אטלייה נואר ושמפניה" (2.11):
- * - הלוגו מוצג בתוך מסגרת הקשת (frame-arch) — מוטיב החתימה של הדף, כ"מראת אטלייה".
- *   מילוי הקשת הוא זכוכית חלבית (ink/45 + backdrop-blur) והלוגו בגרסה השקופה, כך שתמונת
- *   ה-Hero נראית רכות דרך המראה מאחורי סימן הזהב (במקום ריבוע ink אטום).
- * - נייד: עמודה אחת ממורכזת (קשת → כותרת → קו מוזהב → הבטחה → CTA).
+ * משימה 22.1 — ניקוי דף הנחיתה: הוסרו האייברו "00 / ברוכות הבאות", שורת התגיות של השירותים
+ * ומסגרת הקשת (frame-arch, זכוכית ink/45, צל הזוהר וההגדלה scale-[1.4]). הלוגו (גרסה שקופה) יושב
+ * ישירות על ה-scrim של התמונה. מוטיב הקשת נשאר רק בתמונות/placeholders אחרים (ראו styles/tokens.css).
+ * - נייד: עמודה אחת ממורכזת (לוגו → כותרת → קו מוזהב → הבטחה → CTA).
  *   דסקטופ (lg): קומפוזיציה א-סימטרית בשתי עמודות — הטקסט בצד ההתחלה (ימין ב-RTL)
- *   ומיושר ל-start, הקשת בצד הסיום. כל הריווחים logical/סימטריים.
+ *   ומיושר ל-start, הלוגו בצד הסיום. כל הריווחים logical/סימטריים.
+ * - ניגודיות הלוגו (WCAG 1.4.11, חושב ב-22.1): הזהב (טוקן gold) מול ה-scrim במקרה הגרוע (תמונה לבנה
+ *   לגמרי מתחת ל-ink 68%, אפור ≈ 89/89/89) = 3.20:1 — מעל הסף 3:1, ולכן לא נדרש scrim נוסף מאחורי
+ *   הלוגו. הלבן בלוגו: 7.00:1. מול ink אטום הזהב 9.00:1.
  * - כותרת text-display במשקל 500 (לא 700) בגוון gold-pale; הזהב המלא שמור לקו, ל-CTA וללוגו.
  *
  * משימה 2.20 — Hero שיווקי עם תמונה:
  * - ה-h1 הוא כותרת שיווקית (HERO_CONTENT — ניתן לעריכה ע״י הקליניקה); שם המותג נישא ע"י alt הלוגו.
- * - תמונת אווירה מלאה (full-bleed) מאחורי הקומפוזיציה, ממקור הנתונים של 2.19. "המראה" (הקשת
- *   עם הלוגו) תלויה עכשיו בתוך חדר אמיתי במקום על מסך שחור. התמונה היא אלמנט ה-LCP ולכן
- *   היא — ולא הלוגו — מקבלת priority + fetchPriority="high".
+ * - תמונת אווירה מלאה (full-bleed) מאחורי הקומפוזיציה, ממקור הנתונים של 2.19. התמונה היא אלמנט
+ *   ה-LCP ולכן היא — ולא הלוגו — מקבלת priority + fetchPriority="high".
  * - scrim מטוקנים בלבד (bg-scrim-hero, styles/tokens.css): רצפה אחידה של ink 68% שמבטיחה
  *   ניגודיות בכל מיקום טקסט + ויניטה סימטרית לעומק. במצב ניגודיות גבוהה התמונה והוויניטה
  *   מוסתרות (tokens.css) והרקע חוזר ל-ink אחיד.
@@ -62,32 +63,29 @@ export function Hero() {
       className="relative isolate flex min-h-[85svh] w-full items-center overflow-hidden border-b border-hairline-dark bg-ink-glow px-gutter py-section"
     >
       <div className="mx-auto grid w-full max-w-landing items-center justify-items-center gap-stack lg:grid-cols-[1.15fr_0.85fr] lg:gap-grid">
-        {/* מסגרת הקשת — מוטיב החתימה. בדסקטופ עוברת לצד הסיום (שמאל ב-RTL). */}
-        <div
-          data-hero-media
-          className="frame-arch frame-hairline-dark flex w-64 items-center justify-center bg-ink/45 shadow-glow backdrop-blur-sm sm:w-72 lg:order-last lg:w-full lg:max-w-sm"
-        >
-          {/* זכוכית חלבית: רקע ink/45 + backdrop-blur, והלוגו בגרסה השקופה (סימן זהב+לבן בלבד),
-              כך שתמונת ה-Hero נראית בבירור (מטושטשת רכות) דרך הקשת מאחורי הסימן. ה-SVG ממלא
-              ~60% מהבד — scale-[1.4] מגדיל אותו, ו-frame-arch חותך את השוליים השקופים.
-              ניגודיות הזהב נשמרת: ink/45 מעל ה-scrim (68% ink על התמונה) נותן גב של ~82% ink
-              אפקטיבי, כך שהזהב נשאר מעל 3:1 (WCAG 1.4.11) גם מעל אזורים בהירים בתמונה. */}
-          <Logo variant="transparent" size={384} fluid priority={false} className="scale-[1.4]" />
+        {/* עוטף הלוגו — בדסקטופ עובר לצד הסיום (שמאל ב-RTL). בלי מסגרת/זכוכית: הלוגו (גרסה שקופה,
+            סימן זהב+לבן בלבד) יושב ישירות על ה-scrim. ראו ניגודיות בכותרת הקובץ. */}
+        <div data-hero-media className="flex w-64 items-center justify-center sm:w-72 lg:order-last lg:w-full lg:max-w-sm">
+          <Logo variant="transparent" size={384} fluid priority={false} />
         </div>
 
         <div
           data-hero-copy
           className="flex flex-col items-center gap-6 text-center lg:items-start lg:justify-self-stretch lg:text-start"
         >
-          <p className="font-body text-xs font-semibold uppercase tracking-widest text-gold">
-            00 / ברוכות הבאות
-          </p>
           <h1
             id="hero-title"
             data-hero-title
             className="measure-heading font-heading text-display font-medium text-gold-pale"
           >
-            {HERO_TITLE_LEAD} <em className="italic">{HERO_TITLE_LAST}</em>
+            {HERO_TITLE_WORDS.map((word, index) => (
+              <Fragment key={index}>
+                {index > 0 ? " " : null}
+                <span data-hero-word className="inline-block">
+                  {index === HERO_TITLE_LAST_INDEX ? <em className="italic">{word}</em> : word}
+                </span>
+              </Fragment>
+            ))}
           </h1>
           <span data-hero-rule aria-hidden="true" className="rule-gilded" />
           <p
@@ -95,21 +93,6 @@ export function Hero() {
             className="measure-prose text-lead text-champagne"
           >
             {HERO_CONTENT.promise}
-          </p>
-          <p
-            data-hero-tags
-            className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 font-body text-xs font-semibold uppercase tracking-widest text-champagne lg:justify-start"
-          >
-            {SERVICE_TAGS.map((tag, index) => (
-              <Fragment key={tag}>
-                {index > 0 && (
-                  <span aria-hidden="true" className="text-gold">
-                    ·
-                  </span>
-                )}
-                <span>{tag}</span>
-              </Fragment>
-            ))}
           </p>
           <Button
             asChild

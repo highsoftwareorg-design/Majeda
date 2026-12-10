@@ -19,6 +19,7 @@ const EXPECTED_HREFS = [
   "/clients",
   "/calendar",
   "/tasks",
+  "/pending-messages",
   "/campaigns",
   "/consent-templates",
   "/treatments",
@@ -29,6 +30,7 @@ const EXPECTED_LABELS = [
   "לקוחות",
   "יומן",
   "משימות",
+  "הודעות ממתינות",
   "קמפיינים",
   "טפסי הסכמה",
   "קטלוג טיפולים",
@@ -36,11 +38,11 @@ const EXPECTED_LABELS = [
 ];
 
 describe("adminNavItems", () => {
-  it("מכיל בדיוק 7 פריטים", () => {
-    expect(adminNavItems).toHaveLength(7);
+  it("מכיל בדיוק 8 פריטים", () => {
+    expect(adminNavItems).toHaveLength(8);
   });
 
-  it("מכיל את כל 7 ה-hrefs הצפויים בסדר הנכון", () => {
+  it("מכיל את כל 8 ה-hrefs הצפויים בסדר הנכון", () => {
     expect(adminNavItems.map((i) => i.href)).toEqual(EXPECTED_HREFS);
   });
 

@@ -264,8 +264,8 @@ describe("task 5.2 — POST /api/appointments מחזיר treatment.color ביצ�
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
       treatmentId: "treatment-1",
     });
     const res = await POST(req);

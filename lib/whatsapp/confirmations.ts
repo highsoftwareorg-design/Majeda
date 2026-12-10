@@ -43,7 +43,7 @@ const TEMPLATE_NAME = "appointment_confirmation";
 /** מקסימום הודעות לריצה (הגבלת עומס/זמן ריצה ב-cron). */
 const BATCH_SIZE = 50;
 /** אישור תור שמעבר לחלון זה נסגר כפג תוקף (בלי שליחה). */
-const CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
+export const CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
 /**
  * גיל מינימלי למועמד לשלב ה-cron (17.5 race → 17.8): PENDING צעיר מזה עשוי להיות בשליחה פעילה ב-after().
  */
@@ -64,7 +64,11 @@ export interface PendingConfirmationsResult {
   skipped: number | "not_allowed_now" | "mock_mode";
 }
 
-/** תנאי ה-Message הממתין לאישור תור (אותו סינון לשאילתות הפג-תוקף והמועמדים). */
+/**
+ * תנאי ה-Message הממתין לאישור תור (אותו סינון לשאילתות הפג-תוקף והמועמדים).
+ * 21.5: אין הכללה של CANCELED/RESTORED — `status: "PENDING"` בלבד, לכן ביטול ידני (CANCELED) לא נתפס
+ * כאישור ממתין ולא נדרס ל-FAILED בסגירת פג-תוקף. אישור ששוחזר חוזר ל-PENDING ונתפס כרגיל.
+ */
 const PENDING_CONFIRMATION_WHERE = {
   sourceType: "appointment",
   templateId: TEMPLATE_NAME,
@@ -72,8 +76,8 @@ const PENDING_CONFIRMATION_WHERE = {
   status: "PENDING",
 } as const;
 
-/** בודק זכאות התור לאישור (סטטוס, עתידיות, טלפון). */
-function isAppointmentEligible(
+/** בודק זכאות התור לאישור (סטטוס, עתידיות, טלפון). מיוצא ל-21.13 (שחזור אישור). */
+export function isAppointmentEligible(
   appointment: { status: string; startTime: Date; client: { phone: string | null } | null },
   now: Date,
 ): boolean {

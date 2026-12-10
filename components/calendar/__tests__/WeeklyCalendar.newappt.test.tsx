@@ -31,6 +31,7 @@ import {
   beforeEach,
   afterEach,
 } from "vitest";
+import { axe } from "jest-axe";
 import {
   WeeklyCalendar,
   type TreatmentOption,
@@ -40,7 +41,7 @@ import {
 // נתוני עזר
 // ---------------------------------------------------------------------------
 
-const WEEK_START = "2026-11-01";
+const WEEK_START = "2027-11-01";
 
 const TREATMENTS: TreatmentOption[] = [
   { id: "t1", name: "הסרת שיער בלייזר", durationMinutes: 60, color: "#FF5733" },
@@ -372,7 +373,7 @@ describe("WeeklyCalendar — task 5.9: form submission POST", () => {
 
     // מילוי תאריך
     fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
-      target: { value: "2026-11-01" },
+      target: { value: "2027-11-01" },
     });
 
     // מילוי שעת התחלה
@@ -406,8 +407,8 @@ describe("WeeklyCalendar — task 5.9: form submission POST", () => {
     const body = JSON.parse((postCall[1] as RequestInit).body as string);
     expect(body.clientId).toBe(MOCK_CLIENT.id);
     expect(body.therapist).toBe("מג'ידה");
-    expect(body.startTime).toContain("2026-11-01");
-    expect(body.endTime).toContain("2026-11-01");
+    expect(body.startTime).toContain("2027-11-01");
+    expect(body.endTime).toContain("2027-11-01");
   });
 
   it("תגובת 409 מ-POST מציגה הודעת שגיאה בעברית", async () => {
@@ -453,7 +454,7 @@ describe("WeeklyCalendar — task 5.9: form submission POST", () => {
       target: { value: "מג'ידה" },
     });
     fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
-      target: { value: "2026-11-01" },
+      target: { value: "2027-11-01" },
     });
     fireEvent.change(within(dialog).getByLabelText(/שעת התחלה/), {
       target: { value: "09:00" },
@@ -519,7 +520,7 @@ describe("WeeklyCalendar — task 5.9: form submission POST", () => {
       target: { value: "מג'ידה" },
     });
     fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
-      target: { value: "2026-11-01" },
+      target: { value: "2027-11-01" },
     });
     fireEvent.change(within(dialog).getByLabelText(/שעת התחלה/), {
       target: { value: "09:00" },
@@ -538,5 +539,162 @@ describe("WeeklyCalendar — task 5.9: form submission POST", () => {
 
     // הדיאלוג נסגר
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 24.3 — חסימת תור בעבר בצד הלקוח
+// ---------------------------------------------------------------------------
+
+const PAST_MESSAGE = "לא ניתן לקבוע תור בתאריך או בשעה שכבר עברו";
+
+/** תאריך היום לפי שעון מקומי (YYYY-MM-DD) */
+function localTodayIso(): string {
+  const now = new Date();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${m}-${d}`;
+}
+
+describe("WeeklyCalendar — 24.3: חסימת תור בעבר", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    globalThis.fetch = vi.fn().mockImplementation(
+      (url: string, options?: RequestInit) => {
+        if (typeof url === "string" && url.includes("/api/clients")) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ clients: [MOCK_CLIENT] }),
+          });
+        }
+        if (options?.method === "POST") {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ appointment: { id: "should-not-happen" } }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ appointments: [] }),
+        });
+      }
+    ) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it("בחירת תאריך בעבר מציגה הודעת שגיאה בעברית ומשביתה את שמירה", async () => {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    render(
+      <WeeklyCalendar
+        initialAppointments={[]}
+        initialWeekStart={WEEK_START}
+        treatments={TREATMENTS}
+      />
+    );
+    await openDialogAndSelectClient(fetchMock as ReturnType<typeof vi.fn>);
+
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
+      target: { value: "2020-01-01" },
+    });
+
+    const alertEl = within(dialog).getByRole("alert");
+    expect(alertEl.textContent).toContain(PAST_MESSAGE);
+
+    const saveBtn = within(dialog).getByRole("button", { name: /שמור תור/ });
+    expect(saveBtn).toBeDisabled();
+  });
+
+  it("שעה שכבר עברה היום מציגה הודעה ומשביתה שמירה", async () => {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    render(
+      <WeeklyCalendar
+        initialAppointments={[]}
+        initialWeekStart={WEEK_START}
+        treatments={TREATMENTS}
+      />
+    );
+    await openDialogAndSelectClient(fetchMock as ReturnType<typeof vi.fn>);
+
+    const dialog = screen.getByRole("dialog");
+    // 00:00 של היום המקומי — עבר בכל שעה חוץ מחצות המדויקת
+    fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
+      target: { value: localTodayIso() },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/שעת התחלה/), {
+      target: { value: "00:00" },
+    });
+
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      PAST_MESSAGE
+    );
+    expect(
+      within(dialog).getByRole("button", { name: /שמור תור/ })
+    ).toBeDisabled();
+  });
+
+  it("תאריך עתידי תקין — אין הודעת עבר ושמירה זמינה", async () => {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    render(
+      <WeeklyCalendar
+        initialAppointments={[]}
+        initialWeekStart={WEEK_START}
+        treatments={TREATMENTS}
+      />
+    );
+    await openDialogAndSelectClient(fetchMock as ReturnType<typeof vi.fn>);
+
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
+      target: { value: "2099-01-15" },
+    });
+
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: /שמור תור/ })
+    ).not.toBeDisabled();
+  });
+
+  it("שדה התאריך מוגבל מינימום להיום (min)", async () => {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    render(
+      <WeeklyCalendar
+        initialAppointments={[]}
+        initialWeekStart={WEEK_START}
+        treatments={TREATMENTS}
+      />
+    );
+    await openDialogAndSelectClient(fetchMock as ReturnType<typeof vi.fn>);
+
+    const dateInput = within(screen.getByRole("dialog")).getByLabelText(
+      /תאריך/
+    );
+    expect(dateInput).toHaveAttribute("min", localTodayIso());
+  });
+
+  it("הדיאלוג עם הודעת עבר — axe ללא הפרות נגישות", async () => {
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    render(
+      <WeeklyCalendar
+        initialAppointments={[]}
+        initialWeekStart={WEEK_START}
+        treatments={TREATMENTS}
+      />
+    );
+    await openDialogAndSelectClient(fetchMock as ReturnType<typeof vi.fn>);
+
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/תאריך/), {
+      target: { value: "2020-01-01" },
+    });
+
+    // axe מסתמך על timers אמיתיים (setTimeout פנימי) — מחזירים אותם לפני הבדיקה
+    vi.useRealTimers();
+    const results = await axe(dialog);
+    expect(results).toHaveNoViolations();
   });
 });

@@ -29,6 +29,7 @@ const LABELS = [
   "לקוחות",
   "יומן",
   "משימות",
+  "הודעות ממתינות",
   "קמפיינים",
   "טפסי הסכמה",
   "קטלוג טיפולים",
@@ -49,6 +50,7 @@ describe("AdminNav — קישורי ניווט", () => {
       "לקוחות": "/clients",
       "יומן": "/calendar",
       "משימות": "/tasks",
+      "הודעות ממתינות": "/pending-messages",
       "קמפיינים": "/campaigns",
       "טפסי הסכמה": "/consent-templates",
       "קטלוג טיפולים": "/treatments",
@@ -118,8 +120,8 @@ describe("AdminNav — תפריט נייד (המבורגר)", () => {
     ).toHaveAttribute("aria-expanded", "true");
     const panel = screen.getByRole("navigation", { name: "ניווט ראשי" });
     expect(panel).toBeInTheDocument();
-    // הפאנל מכיל את כל 7 הקישורים.
-    expect(within(panel).getAllByRole("link")).toHaveLength(7);
+    // הפאנל מכיל את כל 8 הקישורים.
+    expect(within(panel).getAllByRole("link")).toHaveLength(8);
   });
 
   it("לחיצה חוזרת על הכפתור סוגרת את הפאנל", async () => {

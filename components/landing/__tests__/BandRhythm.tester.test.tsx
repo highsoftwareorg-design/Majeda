@@ -18,8 +18,7 @@ const getTreatmentsMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/treatments", () => ({ getTreatments: () => getTreatmentsMock() }));
 
 import { Hero } from "@/components/landing/Hero";
-import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
-import { SectionDivider } from "@/components/landing/SectionDivider";
+import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { ContactInfoSection } from "@/components/landing/ContactInfoSection";
@@ -48,14 +47,12 @@ afterEach(() => {
 
 async function renderPageWithWidget() {
   getTreatmentsMock.mockResolvedValue(FAKE);
-  const treatments = await TreatmentsSection();
   const form = await ContactFormSectionContainer();
   return render(
     <main dir="rtl" lang="he" className="flex min-h-screen w-full flex-col bg-ink text-champagne">
       <LandingMotion />
       <Hero />
-      {treatments}
-      <SectionDivider />
+      <TreatmentMenuSection />
       <AboutSection />
       {form}
       <ContactInfoSection />
@@ -104,7 +101,7 @@ describe("2.21 (tester) — full page + accessibility widget, axe", () => {
 
 describe("2.21 (tester) — light-band tokens beyond body text", () => {
   it("the merged treatments menu section sits on the light band with light-surface text only", () => {
-    // סקשן הטיפולים המוזג (TreatmentMenuSection) החליף את TreatmentsSection+skeleton בדף.
+    // סקשן הטיפולים המוזג (TreatmentMenuSection) הוא הרצועה הבהירה של הטיפולים בדף.
     const src = read("components/landing/TreatmentMenuSection.tsx");
     expect(src).toMatch(/bg-champagne-wash/);
     expect(src).not.toMatch(/text-(gold-pale|champagne-muted|champagne|gold|gold-light)(?=[\s"])/);
@@ -129,7 +126,7 @@ describe("2.21 (tester) — light-band tokens beyond body text", () => {
 
   it("the gold-dark testimonial rule is ≥3:1 on sand and gold-dark is never used on blush", () => {
     expect(ratio(token("gold-dark"), token("sand"))).toBeGreaterThanOrEqual(3); // 4.96
-    for (const f of ["TreatmentsSection", "TestimonialsSection", "AboutSection", "SectionDivider"]) {
+    for (const f of ["TreatmentMenuSection", "AboutSection"]) {
       const code = read(`components/landing/${f}.tsx`);
       const blushEls = code.match(/className="[^"]*\bbg-blush\b[^"]*"/g) ?? [];
       blushEls.forEach((c) => expect(c).not.toMatch(/gold-dark/));

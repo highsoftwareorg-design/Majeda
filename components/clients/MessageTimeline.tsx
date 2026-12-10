@@ -7,6 +7,7 @@
  */
 
 import React from 'react';
+import { getMessageKindLabel } from '@/lib/messages/labels';
 
 interface Message {
   id: string;
@@ -30,6 +31,9 @@ const STATUS_LABELS: Record<string, { label: string; color: string; dot: string 
   DELIVERED: { label: 'נמסר',          color: 'text-blue-600',   dot: 'bg-blue-500'   },
   READ:      { label: 'נקרא',          color: 'text-purple-600', dot: 'bg-purple-500' },
   FAILED:    { label: 'נכשל',          color: 'text-red-600',    dot: 'bg-red-500'    },
+  // ביטול/שחזור ידני (21.6): רשומות מידע בלבד — צבע נייטרלי, לא כשל ולא שליחה.
+  CANCELED:  { label: 'בוטלה',         color: 'text-gray-600',   dot: 'bg-gray-400'   },
+  RESTORED:  { label: 'שוחזרה',        color: 'text-gray-600',   dot: 'bg-gray-400'   },
 };
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -66,6 +70,10 @@ export function MessageTimeline({ messages }: MessageTimelineProps) {
           ? (SOURCE_LABELS[msg.sourceType] ?? msg.sourceType)
           : 'אחר';
         const channelLabel = CHANNEL_LABELS[msg.channel] ?? msg.channel;
+        const kindLabel = getMessageKindLabel({
+          templateId: msg.templateId,
+          sourceType: msg.sourceType,
+        });
         const date = new Date(msg.sentAt ?? msg.createdAt);
         const dateStr = date.toLocaleDateString('he-IL', {
           day: '2-digit',
@@ -89,9 +97,7 @@ export function MessageTimeline({ messages }: MessageTimelineProps) {
               </span>
               <span className="text-xs text-gray-500 mt-0.5">
                 {channelLabel}
-                {msg.templateId && (
-                  <span className="me-1 text-gray-400">· {msg.templateId}</span>
-                )}
+                <span className="me-1 text-gray-400">· {kindLabel}</span>
               </span>
             </div>
 

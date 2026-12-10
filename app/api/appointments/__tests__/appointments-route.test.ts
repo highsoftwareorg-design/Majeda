@@ -238,8 +238,8 @@ describe("POST /api/appointments — בקשה תקינה", () => {
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
       treatmentId: "treatment-1",
       room: "חדר 1",
       notes: "הערה",
@@ -267,8 +267,8 @@ describe("POST /api/appointments — ולידציה עסקית", () => {
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T11:00:00.000Z",
-      endTime: "2026-11-10T10:00:00.000Z",
+      startTime: "2027-11-10T11:00:00.000Z",
+      endTime: "2027-11-10T10:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -286,8 +286,8 @@ describe("POST /api/appointments — שדות חובה חסרים", () => {
   it("מחזיר 400 כשחסר clientId", async () => {
     const req = makePostRequest({
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -300,8 +300,8 @@ describe("POST /api/appointments — שדות חובה חסרים", () => {
   it("מחזיר 400 כשחסר therapist", async () => {
     const req = makePostRequest({
       clientId: "client-1",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -315,7 +315,7 @@ describe("POST /api/appointments — שדות חובה חסרים", () => {
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      endTime: "2026-11-10T11:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -329,7 +329,7 @@ describe("POST /api/appointments — שדות חובה חסרים", () => {
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -384,8 +384,8 @@ describe("PATCH /api/appointments/[id] — ולידציה", () => {
 
   it("מחזיר 400 כש-startTime >= endTime", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await PATCH(req, routeCtx);
 

@@ -132,6 +132,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
     <section
       id="contact-form"
       data-contact-form
+      data-reveal-section
       data-band="dark"
       data-band-tone="ink"
       className="w-full bg-ink px-gutter py-section"
@@ -147,7 +148,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
         className="mx-auto grid w-full max-w-landing scroll-mbs-stack grid-cols-1 gap-stack lg:grid-cols-[5fr_7fr] lg:items-start lg:gap-grid"
       >
         <div data-contact-form-copy className="flex min-w-0 flex-col items-start gap-6">
-          <header data-section-heading className="flex flex-col items-start gap-6">
+          <header data-section-heading data-reveal="heading" className="flex flex-col items-start gap-6">
             {/* gold-pale על ink 16.38:1 */}
             <h2
               id="contact-form-heading"
@@ -158,7 +159,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
             <span aria-hidden="true" className="rule-gilded" />
           </header>
           {/* champagne-muted על ink 9.07:1 */}
-          <p className="measure-prose text-lead text-champagne-muted">
+          <p data-reveal="text" className="measure-prose text-lead text-champagne-muted">
             מלאו את הפרטים ונציגה מהצוות שלנו תיצור איתכן קשר בהקדם
           </p>
         </div>

@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Hero } from "@/components/landing/Hero";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
-import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { ContactInfoSection } from "@/components/landing/ContactInfoSection";
@@ -62,16 +61,15 @@ export const metadata: Metadata = {
  * דף הנחיתה הציבורי (/) — MAJIDA Beauté Center.
  * שלד סטטי בלבד (משימה 2.1): רקע כהה (bg-ink) לפי BR-02.
  * משימה 2.2: Hero כולל כותרת/CTA, וכפתור WhatsApp צף מוצג ברמת העמוד כולו.
- * משימה 2.21 (עודכנה במשימה 20.1, הוסר סקשן לפני/אחרי): קצב רצועות כהה/בהיר —
- * Hero (ink) → טיפולים (champagne) → מפריד תמונה → אודות (porcelain)
+ * משימה 2.21 (עודכנה במשימה 20.1, הוסר סקשן לפני/אחרי; משימה 22.6 הסירה את מפריד התמונה):
+ * קצב רצועות כהה/בהיר — Hero (ink) → טיפולים (champagne) → אודות (porcelain)
  * → טופס (ink) → פרטי קשר (ink-raised) → Footer (ink).
- * סקשן ההמלצות (TestimonialsSection) אינו מוצג כרגע — ראו הערה בקובץ הקומפוננטה.
  * משימה 2.8: סקשן פרטי קשר (ContactInfoSection) ו-Footer עם קישורי placeholder
  * למדיניות פרטיות/נגישות/תקנון.
  *
- * כל שליפת נתונים מה-DB (TreatmentsSection, ContactFormSectionContainer)
- * עטופה ב-Suspense משלה, כנדרש כדי לאפשר Prerendering של ה-shell הסטטי
- * (Next.js Cache Components) — שתיהן משתמשות באותו מקור נתונים `getTreatments`.
+ * כל שליפת נתונים מה-DB (ContactFormSectionContainer) עטופה ב-Suspense משלה,
+ * כנדרש כדי לאפשר Prerendering של ה-shell הסטטי (Next.js Cache Components).
+ * סקשן הטיפולים (TreatmentMenuSection) הוא Client Component עם נתונים סטטיים.
  */
 export default function Home() {
   return (
@@ -80,7 +78,6 @@ export default function Home() {
       <LandingMotion />
       <Hero />
       <TreatmentMenuSection />
-      <SectionDivider />
       <AboutSection />
       <Suspense fallback={<ContactFormSectionFallback />}>
         <LandingMotionSectionReady section="contact-form">

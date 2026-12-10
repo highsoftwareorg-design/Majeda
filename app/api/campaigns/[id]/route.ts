@@ -13,13 +13,12 @@ import { auth } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
 import { parseCampaignInput } from "@/lib/campaigns/validation";
 import { findOfferError } from "@/lib/campaigns/offer-check";
+import { cancelCampaign } from "@/lib/campaigns/cancel";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
 /** סטטוסים שבהם מותר לערוך קמפיין */
 const EDITABLE_STATUSES = ["DRAFT", "SCHEDULED"];
-/** סטטוסים שבהם מותר לבטל קמפיין */
-const CANCELLABLE_STATUSES = ["DRAFT", "SCHEDULED"];
 
 const campaignInclude = {
   segment: { select: { id: true, name: true } },
@@ -124,32 +123,22 @@ export async function DELETE(_request: Request, { params }: RouteParams) {
 
   const { id } = await params;
 
-  const existing = await prisma.campaign.findUnique({
-    where: { id },
-    select: { id: true, status: true },
-  });
-  if (!existing) {
-    return NextResponse.json({ error: "קמפיין לא נמצא" }, { status: 404 });
-  }
-  // ביטול חוזר של קמפיין שכבר מבוטל — אידמפוטנטי
-  if (existing.status === "CANCELLED") {
-    return NextResponse.json({ success: true, status: "CANCELLED" });
-  }
-  if (!CANCELLABLE_STATUSES.includes(existing.status)) {
-    return NextResponse.json(
-      { error: "לא ניתן לבטל קמפיין שנמצא בשליחה או שכבר נשלח" },
-      { status: 409 }
-    );
-  }
-
-  try {
-    const campaign = await prisma.campaign.update({
-      where: { id },
-      data: { status: "CANCELLED" },
-      select: { id: true, status: true },
-    });
-    return NextResponse.json({ success: true, status: campaign.status });
-  } catch {
-    return NextResponse.json({ error: "אירעה שגיאה בביטול הקמפיין" }, { status: 500 });
+  // הלוגיקה משותפת עם ביטול ממתינות (21.9) — ראו lib/campaigns/cancel.ts
+  const result = await cancelCampaign(id);
+  switch (result.outcome) {
+    case "not_found":
+      return NextResponse.json({ error: "קמפיין לא נמצא" }, { status: 404 });
+    // ביטול חוזר של קמפיין שכבר מבוטל — אידמפוטנטי
+    case "already_canceled":
+      return NextResponse.json({ success: true, status: "CANCELLED" });
+    case "not_cancelable":
+      return NextResponse.json(
+        { error: "לא ניתן לבטל קמפיין שנמצא בשליחה או שכבר נשלח" },
+        { status: 409 }
+      );
+    case "failed":
+      return NextResponse.json({ error: "אירעה שגיאה בביטול הקמפיין" }, { status: 500 });
+    case "canceled":
+      return NextResponse.json({ success: true, status: "CANCELLED" });
   }
 }

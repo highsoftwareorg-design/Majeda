@@ -10,9 +10,10 @@
  *    AppointmentStatusHistory נמחק; appointment.delete אחרון.
  * 2. סדר הטרנזקציה מפורש — ניתוק/מחיקה של כל אילוצי ה-FK לפני מחיקת התור
  *    (ConsentOverride.appointment = Restrict; SignedConsent.appointmentId אופציונלי).
- * 3. שורות Message של תזכורות אינן נמחקות — הטרנזקציה אינה נוגעת ב-Message.
- * 4. מזהה לא קיים → מחזיר false, ללא ניתוק/מחיקה.
- * 5. אטומיות — הכל ב-$transaction יחיד.
+ * 3. שורות Message: נמחקות רק שורות סימון ביטול/שחזור (sourceType='appointment', sourceId, status CANCELED/RESTORED)
+ *    בתוך אותה tx לפני מחיקת התור (PLAN.md 24.1); הודעות אמיתיות נשארות.
+ * 4. מזהה לא קיים → מחזיר false, ללא ניתוק/מחיקה (גם לא של Message).
+ * 5. אטומיות — הכל ב-$transaction יחיד; כשל ב-deleteMany של Message → לא נמחק תור.
  *
  * הרצה: `npx vitest run lib/db/__tests__/hard-delete-appointment.test.ts`
  */
@@ -30,6 +31,7 @@ const {
   mockSignedConsentUpdateMany,
   mockConsentOverrideDeleteMany,
   mockStatusHistoryDeleteMany,
+  mockMessageDeleteMany,
   callOrder,
 } = vi.hoisted(() => {
   // סדר הקריאות שנאסף כדי לאמת את סדר הטרנזקציה
@@ -50,6 +52,7 @@ const {
   const mockStatusHistoryDeleteMany = track(
     "appointmentStatusHistory.deleteMany"
   );
+  const mockMessageDeleteMany = track("message.deleteMany");
 
   const tx = {
     appointment: {
@@ -59,7 +62,8 @@ const {
     signedConsent: { updateMany: mockSignedConsentUpdateMany },
     consentOverride: { deleteMany: mockConsentOverrideDeleteMany },
     appointmentStatusHistory: { deleteMany: mockStatusHistoryDeleteMany },
-    // הערה מכוונת: אין כאן `message` — קריאה כלשהי ל-Message תזרוק ותיכשל בבדיקה.
+    // רק deleteMany — אין findMany/update/delete על Message (הטרנזקציה לא נוגעת בהם).
+    message: { deleteMany: mockMessageDeleteMany },
   };
 
   // מדמה $transaction(callback, options) — מריץ את ה-callback עם tx המדומה
@@ -74,6 +78,7 @@ const {
     mockSignedConsentUpdateMany,
     mockConsentOverrideDeleteMany,
     mockStatusHistoryDeleteMany,
+    mockMessageDeleteMany,
     callOrder,
   };
 });
@@ -175,13 +180,58 @@ describe("hardDeleteAppointment — תור מקושר", () => {
     expect(idx("appointment.findUnique")).toBe(0);
   });
 
-  it("אינו נוגע ב-Message של תזכורות (קישור רך sourceType/sourceId)", async () => {
+  it("מוחק רק שורות סימון CANCELED/RESTORED של התור ב-Message, בתוך אותה tx ולפני מחיקת התור", async () => {
     seedExistingAppointment("apt-1");
 
-    // אם הקוד היה מנסה לגשת ל-tx.message.* הוא היה זורק (אין message ב-tx המדומה),
-    // והבדיקה הייתה נכשלת. העובדה שההרצה מצליחה מוכיחה שאין נגיעה ב-Message.
     const result = await hardDeleteAppointment("apt-1");
     expect(result).toBe(true);
+
+    expect(mockMessageDeleteMany).toHaveBeenCalledOnce();
+    expect(mockMessageDeleteMany).toHaveBeenCalledWith({
+      where: {
+        sourceType: "appointment",
+        sourceId: "apt-1",
+        status: { in: ["CANCELED", "RESTORED"] },
+      },
+    });
+
+    const idx = (name: string) => callOrder.indexOf(name);
+    expect(idx("message.deleteMany")).toBeGreaterThanOrEqual(0);
+    expect(idx("message.deleteMany")).toBeLessThan(idx("appointment.delete"));
+  });
+
+  it("התנאי מוגבל לסטטוסי הסימון בלבד — הודעות אמיתיות (SENT/FAILED/MOCK...) אינן בתנאי", async () => {
+    seedExistingAppointment("apt-1");
+    await hardDeleteAppointment("apt-1");
+
+    const args = mockMessageDeleteMany.mock.calls[0][0] as {
+      where: { status: { in: string[] } };
+    };
+    const where = args.where;
+    expect(where.status).toEqual({ in: ["CANCELED", "RESTORED"] });
+    for (const real of ["SENT", "FAILED", "MOCK", "PENDING", "DELIVERED"]) {
+      expect(where.status.in).not.toContain(real);
+    }
+  });
+
+  it("התנאי כולל sourceId של התור הנמחק בלבד (לא מוחק הודעות של תור אחר)", async () => {
+    seedExistingAppointment("apt-OTHER");
+    await hardDeleteAppointment("apt-OTHER");
+
+    const args = mockMessageDeleteMany.mock.calls[0][0] as {
+      where: { sourceType: string; sourceId: string };
+    };
+    const where = args.where;
+    expect(where.sourceId).toBe("apt-OTHER");
+    expect(where.sourceType).toBe("appointment");
+  });
+
+  it("כשל ב-message.deleteMany → הטרנזקציה נכשלת ולא נמחק תור", async () => {
+    seedExistingAppointment("apt-1");
+    mockMessageDeleteMany.mockRejectedValueOnce(new Error("db down"));
+
+    await expect(hardDeleteAppointment("apt-1")).rejects.toThrow("db down");
+    expect(mockAppointmentDelete).not.toHaveBeenCalled();
   });
 
   it("מבצע את המחיקה ב-$transaction יחיד (אטומיות)", async () => {
@@ -201,6 +251,7 @@ describe("hardDeleteAppointment — תור לא קיים", () => {
     expect(mockSignedConsentUpdateMany).not.toHaveBeenCalled();
     expect(mockConsentOverrideDeleteMany).not.toHaveBeenCalled();
     expect(mockStatusHistoryDeleteMany).not.toHaveBeenCalled();
+    expect(mockMessageDeleteMany).not.toHaveBeenCalled();
     expect(mockAppointmentDelete).not.toHaveBeenCalled();
   });
 });

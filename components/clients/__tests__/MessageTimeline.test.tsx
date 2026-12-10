@@ -150,7 +150,7 @@ describe("MessageTimeline — מחלקות לוגיות (RTL)", () => {
         messages={[makeMessage({ templateId: "appointment_reminder_24h" })]}
       />
     );
-    const tag = screen.getByText(/appointment_reminder_24h/);
+    const tag = screen.getByText(/תזכורת 24 שעות/);
     expect(tag.className).toContain("me-1");
     expect(tag.className).not.toMatch(/(^|\s)mr-1(\s|$)/);
     expect(container.innerHTML).not.toMatch(/\b(ml|mr|pl|pr)-\d/);

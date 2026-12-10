@@ -60,10 +60,10 @@ describe("TreatmentMenuSection — structure", () => {
     expect(section.querySelector("[data-section-heading]")).not.toBeNull();
   });
 
-  it("shows the eyebrow '01 / הטיפולים' and the h2 'הטיפולים שלנו'", () => {
+  it("shows the h2 'הטיפולים שלנו' and no '01 / הטיפולים' eyebrow", () => {
     render(<TreatmentMenuSection />);
-    expect(screen.getByText("01 / הטיפולים")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: /הטיפולים שלנו/ })).toBeInTheDocument();
+    expect(screen.queryByText("01 / הטיפולים")).not.toBeInTheDocument();
   });
 
   it("has exactly one image: the atmosphere image; no <img> inside the cards", () => {

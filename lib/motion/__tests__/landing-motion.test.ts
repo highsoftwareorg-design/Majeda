@@ -61,13 +61,13 @@ describe("lib/motion/landing-motion (task 2.16)", () => {
   it("markLandingSectionReady records the section and dispatches the ready event", () => {
     const listener = vi.fn();
     window.addEventListener(LANDING_MOTION_SECTION_READY_EVENT, listener);
-    markLandingSectionReady("treatments");
-    markLandingSectionReady("treatments");
+    markLandingSectionReady("contact-form");
+    markLandingSectionReady("contact-form");
     window.removeEventListener(LANDING_MOTION_SECTION_READY_EVENT, listener);
 
     expect(listener).toHaveBeenCalledTimes(2);
-    expect((listener.mock.calls[0][0] as CustomEvent).detail).toBe("treatments");
+    expect((listener.mock.calls[0][0] as CustomEvent).detail).toBe("contact-form");
     // Set semantics — no duplicates
-    expect(getReadyLandingSections().filter((s) => s === "treatments")).toHaveLength(1);
+    expect(getReadyLandingSections().filter((s) => s === "contact-form")).toHaveLength(1);
   });
 });

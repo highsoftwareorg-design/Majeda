@@ -32,7 +32,6 @@ import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { LandingMotion } from "@/components/landing/LandingMotion";
 import { Hero } from "@/components/landing/Hero";
-import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { haltLandingMotion, LANDING_MOTION_HALT_ATTR } from "@/lib/motion/landing-motion";
 
@@ -49,12 +48,30 @@ function rect(top: number, height: number): DOMRect {
   return { top, bottom: top + height, height, left: 0, right: 360, width: 360, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
 }
 
+/** תחליף מינימלי לסקשן הטיפולים (משימה 22.23: בתוך DOM ה-hydration, לא Suspense) — אותו מבנה תמונה. */
+function FakeTreatmentsImage() {
+  return (
+    <section data-treatments data-reveal-section>
+      <div
+        data-landing-image="treatments"
+        data-reveal="media"
+        className="frame-zoom relative aspect-landscape overflow-hidden"
+      >
+        <div data-landing-parallax className="absolute inset-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/images/stock/x.webp" alt="תמונת בדיקה" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function renderPage() {
   return render(
     <main dir="rtl" lang="he">
       <LandingMotion />
       <Hero />
-      <SectionDivider />
+      <FakeTreatmentsImage />
       <AboutSection />
     </main>,
   );
@@ -82,14 +99,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Brings the images into view and lets ScrollTrigger fire the once-only batch onEnter. */
-async function scrollImagesIntoView() {
+/** Brings the images into view and lets ScrollTrigger fire the once-only section onEnter. */
+async function scrollImagesIntoView(waitMs = 300) {
   imagesTop = 100;
   await act(async () => {
     ScrollTrigger.refresh();
     ScrollTrigger.update();
     window.dispatchEvent(new Event("scroll"));
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, waitMs));
   });
 }
 
@@ -123,16 +140,16 @@ describe("tester 2.22 — matchMedia stub diagnosis", () => {
 });
 
 describe("tester 2.22 — runtime halt", () => {
-  it("before reveal: images are clipped below the fold, parallax layers carry will-change", () => {
+  it("before reveal: media starts at opacity 0 / y 16, parallax layers carry will-change", () => {
     const { container, unmount } = renderPage();
-    for (const kind of ["divider", "about"]) {
-      const w = container.querySelector<HTMLElement>(`[data-landing-image="${kind}"]`)!;
-      expect(w.style.clipPath, kind).toMatch(/^inset\(/);
-      expect(w.style.opacity, kind).toBe(""); // image reveal uses clip only, never opacity:0
-    }
+    const w = container.querySelector<HTMLElement>('[data-landing-image="treatments"]')!;
+    expect(w.style.opacity).toBe("0");
+    expect(w.style.transform).toMatch(/translate\(0px,\s*16px\)/);
+    expect(w.style.clipPath).toBe(""); // 22.23: אין clip על תמונות
     const willChange = imageNodes(container).filter((el) => el.style.willChange);
-    // exactly the parallax layers (3 here: hero, divider, about) — nothing else
-    expect(willChange.every((el) => el.hasAttribute("data-landing-parallax"))).toBe(true);
+    // parallax layers (2 here: hero, treatments) + מכל הרקע של ה-Hero בזמן הרצף בלבד (משימה 22.22)
+    expect(willChange.every((el) => el.hasAttribute("data-landing-parallax") || el.hasAttribute("data-hero-image"))).toBe(true);
+    expect(willChange.filter((el) => el.hasAttribute("data-landing-parallax")).length).toBe(2);
     expect(willChange.length).toBe(3);
     unmount();
   });
@@ -140,12 +157,12 @@ describe("tester 2.22 — runtime halt", () => {
   it("halt mid-reveal leaves no inline motion styles, images visible, ScrollTriggers back to base", async () => {
     const base = ScrollTrigger.getAll().length;
     const { container, unmount } = renderPage();
-    await scrollImagesIntoView();
-    const divider = container.querySelector<HTMLElement>('[data-landing-image="divider"]')!;
-    // genuinely mid-reveal: clip tween running, inset partway between 22% and 0%
-    expect(gsap.isTweening(divider)).toBe(true);
-    expect(divider.style.clipPath).toMatch(/^inset\(/);
-    expect(divider.style.clipPath).not.toBe("inset(22% 0% 22% 0%)");
+    await scrollImagesIntoView(300);
+    const treatments = container.querySelector<HTMLElement>('[data-landing-image="treatments"]')!;
+    // genuinely mid-reveal: the media tween (0.9s) is running, opacity between 0 and 1
+    expect(gsap.isTweening(treatments)).toBe(true);
+    expect(treatments.style.opacity).not.toBe("");
+    expect(treatments.style.opacity).not.toBe("1");
 
     await act(async () => {
       haltLandingMotion();
@@ -160,26 +177,26 @@ describe("tester 2.22 — runtime halt", () => {
     unmount();
   });
 
-  it("the reveal tween really starts when images enter the viewport (mid-reveal is reachable)", async () => {
+  it("the media reveal finishes and settles: no inline opacity / transform left after the section timeline", async () => {
     const { container, unmount } = renderPage();
-    await scrollImagesIntoView();
-    const about = container.querySelector<HTMLElement>('[data-landing-image="about"]')!;
-    // either still tweening, or finished and settled (clip-path removed) — never stuck at the from-inset
-    const stuck = about.style.clipPath === "inset(10% 8% 10% 8%)";
-    expect(gsap.isTweening(about) || !stuck).toBe(true);
+    await scrollImagesIntoView(1200); // 0.9s media tween + margin
+    const treatments = container.querySelector<HTMLElement>('[data-landing-image="treatments"]')!;
+    expect(gsap.isTweening(treatments)).toBe(false);
+    expect(treatments.style.opacity).toBe("");
+    expect(treatments.style.transform).toBe("");
     unmount();
   });
 
-  it("focusin inside a still-clipped image container settles it immediately", () => {
+  it("focusin inside a still-hidden image container settles it immediately", () => {
     const { container, unmount } = renderPage();
-    const about = container.querySelector<HTMLElement>('[data-landing-image="about"]')!;
-    expect(about.style.clipPath).toMatch(/^inset\(/);
+    const treatments = container.querySelector<HTMLElement>('[data-landing-image="treatments"]')!;
+    expect(treatments.style.opacity).toBe("0");
     const probe = document.createElement("button");
     probe.textContent = "בדיקה";
-    about.appendChild(probe);
+    treatments.appendChild(probe);
     act(() => probe.focus());
-    expect(about.style.clipPath).toBe("");
-    expect(about.style.opacity).toBe("");
+    expect(treatments.style.transform).toBe("");
+    expect(treatments.style.opacity).toBe("");
     probe.remove();
     unmount();
   });

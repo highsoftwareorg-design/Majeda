@@ -34,6 +34,7 @@ const {
   mockAppointmentUpdate,
   mockAppointmentUpdateMany,
   mockMessageCount,
+  mockMessageFindMany,
   mockSendTemplate,
   mockIsQuietHour,
   mockIsShabbat,
@@ -46,6 +47,7 @@ const {
   mockAppointmentUpdate: vi.fn(),
   mockAppointmentUpdateMany: vi.fn(),
   mockMessageCount: vi.fn().mockResolvedValue(0),
+  mockMessageFindMany: vi.fn().mockResolvedValue([]),
   mockSendTemplate: vi.fn().mockResolvedValue({ externalId: "MOCK_TEST_123" }),
   mockIsQuietHour: vi.fn().mockReturnValue(false),
   mockIsShabbat: vi.fn().mockReturnValue(false),
@@ -61,6 +63,7 @@ vi.mock("@/lib/db/prisma", () => ({
     message: {
       create: mockMessageCreate,
       findFirst: mockMessageFindFirst,
+      findMany: mockMessageFindMany,
       updateMany: mockMessageUpdateMany,
       count: mockMessageCount,
     },
@@ -85,10 +88,17 @@ vi.mock("@/lib/whatsapp/index", () => ({
   },
 }));
 
-vi.mock("@/lib/whatsapp/quiet-hours", () => ({
-  isQuietHour: mockIsQuietHour,
-  isShabbat: mockIsShabbat,
-}));
+// §23 (23.4): המוק שומר על היישום האמיתי לשאר הפונקציות (חלון/מועד מותר בשימוש reminder-send-time.ts),
+// וגוזר ממנו את isAllowedSendTime לפי המוקים של שעות שקט/שבת — כך שמועד ההקדמה/הדחייה וה-due עקביים לאותו מוק.
+vi.mock("@/lib/whatsapp/quiet-hours", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/whatsapp/quiet-hours")>();
+  return {
+    ...actual,
+    isQuietHour: mockIsQuietHour,
+    isShabbat: mockIsShabbat,
+    isAllowedSendTime: (d: Date) => !mockIsQuietHour(d) && !mockIsShabbat(d),
+  };
+});
 
 // מוק ל-next/server — נדרש לבדיקות ה-cron handler
 vi.mock("next/server", () => ({
@@ -121,12 +131,21 @@ import {
 
 // --- נתוני עזר ---
 
+/**
+ * §23 (23.4): ברירת המחדל של startTime הייתה `new Date()` (אפס זמן עד התור). מאחר שהסינון לפי מועד נעשה ב-JS,
+ * ברירת המחדל קבועה: חמישי 10.12 11:00 ישראל. ה-`now` של כל describe נקבע למועד ה-due שלה (ראו DUE_START).
+ */
+const DEFAULT_START = new Date("2026-12-10T09:00:00.000Z");
+/** מועד הפעלה (due) לתור ברירת המחדל לפי סוג תזכורת (24ש' → רביעי 11:00 ישראל; 3ש' → חמישי 08:00 ישראל). */
+const dueFor = (kind: "24h" | "3h"): Date =>
+  new Date(DEFAULT_START.getTime() - (kind === "24h" ? 24 : 3) * 60 * 60 * 1000);
+
 function makeAppointment(overrides: Record<string, unknown> = {}) {
   return {
     id: "appt-1",
     clientId: "client-1",
-    startTime: new Date(),
-    endTime: new Date(),
+    startTime: DEFAULT_START,
+    endTime: new Date(DEFAULT_START.getTime() + 60 * 60 * 1000),
     status: "SCHEDULED",
     reminder24hSentAt: null,
     reminder3hSentAt: null,
@@ -178,6 +197,9 @@ const FAKE_MESSAGE = {
 describe("sendReminders24h", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // §23 (23.4): now = מועד ה-due של התור (הסינון לפי מועד ב-JS)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(dueFor("24h"));
     mockIsQuietHour.mockReturnValue(false);
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
@@ -196,6 +218,7 @@ describe("sendReminders24h", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     delete process.env.WHATSAPP_MODE;
     delete process.env.CLINIC_ADDRESS;
   });
@@ -314,9 +337,9 @@ describe("sendReminders24h", () => {
   // ─── 14.6: חיווט לתבנית ───────────────────────────────────────────────────
 
   it("14.6-a. תבנית מאושרת — שליחה עם contentSid + contentVariables לפי variableMap (ללא undefined)", async () => {
-    // 2026-11-25 08:00 UTC = רביעי 25/11, 10:00 שעון ישראל
+    // DEFAULT_START = 10/12 09:00Z = חמישי 10/12, 11:00 שעון ישראל (§23: מועד ה-due = רביעי 09:00Z)
     mockFindMany.mockResolvedValue([
-      makeAppointment({ startTime: new Date("2026-11-25T08:00:00Z") }),
+      makeAppointment({ startTime: DEFAULT_START }),
     ]);
 
     const result = await sendReminders24h();
@@ -328,8 +351,8 @@ describe("sendReminders24h", () => {
     expect(arg.contentVariables).toEqual({
       "1": "שרה",
       "2": "פנים", // "טיפול פנים" → הקידומת "טיפול" הוסרה (הנוסח כבר כולל "לטיפול")
-      "3": "רביעי 25/11",
-      "4": "10:00",
+      "3": "חמישי 10/12",
+      "4": "11:00",
       "5": TEST_CLINIC_ADDRESS,
     });
     expect(Object.values(arg.contentVariables).every((v) => typeof v === "string" && v !== "")).toBe(true);
@@ -396,7 +419,7 @@ describe("sendReminders24h", () => {
     });
     mockMessageFindFirst.mockResolvedValue({ id: "inbound-1" }); // הלקוחה שלחה הודעה לאחרונה
     mockFindMany.mockResolvedValue([
-      makeAppointment({ startTime: new Date("2026-11-25T08:00:00Z") }),
+      makeAppointment({ startTime: DEFAULT_START }),
     ]);
 
     const result = await sendReminders24h();
@@ -470,13 +493,12 @@ describe("sendReminders24h", () => {
     expect(callArgs.where.reminder24hSentAt).toBeNull();
     expect(callArgs.where.status.in).toContain("SCHEDULED");
     expect(callArgs.where.status.in).toContain("CONFIRMED");
-    // 17.6: החלון: startTime ∈ [now+12h, now+24h30m] (cutoff 12h; נומינלי 24h + 30 דקות)
+    // §23 (23.4): שאילתה רחבה — startTime ∈ [now+2ש' (MIN_LEAD), now+24ש'+48ש' (תקרת ההקדמה)]. הסינון המדויק ב-JS.
     const now = Date.now();
     const windowStart = callArgs.where.startTime.gte.getTime();
     const windowEnd = callArgs.where.startTime.lte.getTime();
-    // סובלנות של שניה: Date.now() נקרא אחרי הקריאה לפונקציה
-    expect(Math.abs(windowStart - (now + 12 * 60 * 60 * 1000))).toBeLessThan(1000);
-    expect(Math.abs(windowEnd - (now + (24 * 60 + 30) * 60 * 1000))).toBeLessThan(1000);
+    expect(Math.abs(windowStart - (now + 2 * 60 * 60 * 1000))).toBeLessThan(1000);
+    expect(Math.abs(windowEnd - (now + (24 + 48) * 60 * 60 * 1000))).toBeLessThan(1000);
   });
 });
 
@@ -487,6 +509,9 @@ describe("sendReminders24h", () => {
 describe("sendReminders3h", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // §23 (23.4): now = מועד ה-due של התור (הסינון לפי מועד ב-JS)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(dueFor("3h"));
     mockIsQuietHour.mockReturnValue(false);
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue({ ...FAKE_MESSAGE, templateId: "appointment_reminder_3h" });
@@ -504,13 +529,14 @@ describe("sendReminders3h", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     delete process.env.WHATSAPP_MODE;
     delete process.env.CLINIC_ADDRESS;
   });
 
   it("14.6-3h-a. תבנית 3h מאושרת — contentVariables עם 4 משתנים לפי variableMap (ללא תאריך)", async () => {
     mockFindMany.mockResolvedValue([
-      makeAppointment({ status: "SCHEDULED", reminder3hSentAt: null, startTime: new Date("2026-11-25T08:00:00Z") }),
+      makeAppointment({ status: "SCHEDULED", reminder3hSentAt: null, startTime: DEFAULT_START }),
     ]);
 
     const result = await sendReminders3h();
@@ -521,7 +547,7 @@ describe("sendReminders3h", () => {
     expect(arg.contentVariables).toEqual({
       "1": "שרה",
       "2": "פנים",
-      "3": "10:00",
+      "3": "11:00", // DEFAULT_START = 11:00 שעון ישראל (§23)
       "4": TEST_CLINIC_ADDRESS,
     });
   });
@@ -630,12 +656,12 @@ describe("sendReminders3h", () => {
     expect(callArgs.where.reminder3hSentAt).toBeNull();
     expect(callArgs.where.status.in).toContain("SCHEDULED");
     expect(callArgs.where.status.in).toContain("CONFIRMED");
-    // 17.6: החלון: startTime ∈ [now+1h, now+3h30m] (cutoff שעה; נומינלי 3h + 30 דקות)
+    // §23 (23.4): שאילתה רחבה — startTime ∈ [now+2ש' (MIN_LEAD), now+3ש'+24ש' (יום קלנדרי אחד)]. הסינון המדויק ב-JS.
     const now = Date.now();
     const windowStart = callArgs.where.startTime.gte.getTime();
     const windowEnd = callArgs.where.startTime.lte.getTime();
-    expect(Math.abs(windowStart - (now + 1 * 60 * 60 * 1000))).toBeLessThan(1000);
-    expect(Math.abs(windowEnd - (now + (3 * 60 + 30) * 60 * 1000))).toBeLessThan(1000);
+    expect(Math.abs(windowStart - (now + 2 * 60 * 60 * 1000))).toBeLessThan(1000);
+    expect(Math.abs(windowEnd - (now + (3 + 24) * 60 * 60 * 1000))).toBeLessThan(1000);
   });
 
   it("5c. בשבת — תור נדלג (skipped++), לא נשלחת הודעה", async () => {
@@ -754,7 +780,9 @@ describe("16.6 — claim אטומי בתזכורת 24h (ללא כפילות)", (
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.useRealTimers();
+    // §23 (23.4): now = מועד ה-due של התור (הסינון לפי מועד ב-JS)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(dueFor("24h"));
     mockIsQuietHour.mockReturnValue(false);
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
@@ -808,14 +836,14 @@ describe("16.6 — claim אטומי בתזכורת 24h (ללא כפילות)", (
     expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
     expect(mockMessageCreate).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
   });
 
   it("כשל שליחה (ok:false/שגיאה) — שחרור החותמת, והריצה הבאה בחלון שולחת שוב", async () => {
     mockSendTemplate.mockRejectedValueOnce(new Error("boom"));
 
     const first = await sendReminders24h();
-    expect(first).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(first).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(stamp).toBeNull();
 
     const second = await sendReminders24h();
@@ -833,8 +861,7 @@ describe("16.6 — claim אטומי בתזכורת 24h (ללא כפילות)", (
   });
 
   it("ריצות עוקבות כל 5 דקות (3 קריאות, fake timers) — הודעה אחת, החותמת נשארת", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-11-25T08:00:00Z"));
+    vi.setSystemTime(dueFor("24h"));
 
     const runs = [];
     for (let i = 0; i < 3; i++) {
@@ -844,7 +871,8 @@ describe("16.6 — claim אטומי בתזכורת 24h (ללא כפילות)", (
 
     expect(runs.map((r) => r.sent)).toEqual([1, 0, 0]);
     expect(mockSendTemplate).toHaveBeenCalledOnce();
-    expect(stamp?.toISOString()).toBe("2026-11-25T08:00:00.000Z");
+    // הריצה הראשונה נתפסה ב-now = מועד ה-due (רביעי 09:00Z)
+    expect(stamp?.toISOString()).toBe(dueFor("24h").toISOString());
   });
 });
 
@@ -983,19 +1011,25 @@ describe("17.6 — תרחישי חלון ו-catch-up (שעון מדומה, שע�
     delete process.env.CLINIC_ADDRESS;
   });
 
-  it("catch-up: תזכורת 24h שהנומינלי שלה (06:00 שעון ישראל) בשעות שקט — לא נשלחת בריצה השקטה, נשלחת ב-08:00", async () => {
-    // תור רביעי 25/11 06:00 שעון ישראל (04:00Z). הנומינלי (24h לפני) = שלישי 24/11 06:00 — שעת שקט
+  it("הקדמה (§23): תזכורת 24h לתור רביעי 06:00 (אידיאלי שלישי 06:00 שקט) — לא נשלחת בשעות השקט ולא לפני 20:55, נשלחת ב-20:56 של שני", async () => {
+    // תור רביעי 25/11 06:00 שעון ישראל (04:00Z). האידיאלי (24h לפני) = שלישי 24/11 06:00 — שעת שקט.
+    // §23 (שונה מ-§17 שדחה ל-08:00): מועד השליחה = סוף החלון המותר הקודם = שני 23/11 21:00 (due מ-20:55).
     simulateDb([makeAppointment({ startTime: new Date("2026-11-25T04:00:00Z") })]);
 
     // שלישי 06:00 שעון ישראל — שעות שקט: נדלג, בלי claim ובלי שליחה
     vi.setSystemTime(new Date("2026-11-24T04:00:00Z"));
     const quietRun = await sendReminders24h();
-    expect(quietRun).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(quietRun).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(mockAppointmentUpdateMany).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
 
-    // שלישי 08:00 שעון ישראל — מותר, והתור עדיין בחלון המורחב
-    vi.setSystemTime(new Date("2026-11-24T06:00:00Z"));
+    // שני 20:30 שעון ישראל — לפני מועד ההקדמה (20:55): עדיין לא
+    vi.setSystemTime(new Date("2026-11-23T18:30:00Z"));
+    expect((await sendReminders24h()).sent).toBe(0);
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+
+    // שני 20:56 שעון ישראל — בתוך החלון המותר האחרון (לפני 21:00): נשלחת
+    vi.setSystemTime(new Date("2026-11-23T18:56:00Z"));
     const allowedRun = await sendReminders24h();
     expect(allowedRun.sent).toBe(1);
     expect(mockAppointmentUpdateMany).toHaveBeenCalledOnce();
@@ -1014,23 +1048,25 @@ describe("17.6 — תרחישי חלון ו-catch-up (שעון מדומה, שע�
     expect(mockSendTemplate).toHaveBeenCalledOnce();
   });
 
-  it("±30 דקות: T-24h25m (שעון ישראל 11:35) — תזכורת 24h נשלחת", async () => {
-    simulateDb([makeAppointment({ startTime: new Date("2026-11-25T08:00:00Z") })]);
-    vi.setSystemTime(new Date("2026-11-24T09:35:00Z"));
+  it("§23 (שונה מ-§17 ±30 דקות): לא נשלחת לפני המועד — T-24h25m לא נשלחת, T-24h+5m נשלחת", async () => {
+    simulateDb([makeAppointment({ startTime: DEFAULT_START })]);
+    // האידיאלי = T-24h (רביעי 11:00 ישראל). אין שליחה "מוקדם ב-30 דקות" (ביטול ה-slack של §17).
+    vi.setSystemTime(new Date(DEFAULT_START.getTime() - (24 * 60 + 25) * 60 * 1000));
+    expect((await sendReminders24h()).sent).toBe(0);
 
-    const result = await sendReminders24h();
-
-    expect(result.sent).toBe(1);
+    vi.setSystemTime(new Date(DEFAULT_START.getTime() - (24 * 60 - 5) * 60 * 1000));
+    expect((await sendReminders24h()).sent).toBe(1);
   });
 
-  it("תור ביום ראשון 10:00 (שעון ישראל): 24h לא נשלחת ב-08:00 (מחוץ ל-cutoff), 3h כן נשלחת באותה ריצה", async () => {
+  it("תור ביום ראשון 10:00 (שעון ישראל): 24h לא נשלחת ב-08:00 (no_slot — תקרת 48ש' חסמה; נספרת skipped), 3h כן נשלחת באותה ריצה", async () => {
     // ראשון 29/11 10:00 שעון ישראל = 08:00Z. ריצה ב-08:00 שעון ישראל = 06:00Z
+    // §23 (שונה ב-23.4): התור נמצא בטווח השאילתה הרחב ונספר skipped (לא due). הקודם לא נספר כלל (מחוץ לחלון).
     const apt = makeAppointment({ startTime: new Date("2026-11-29T08:00:00Z") });
     simulateDb([apt]);
     vi.setSystemTime(new Date("2026-11-29T06:00:00Z"));
 
     const r24 = await sendReminders24h();
-    expect(r24).toEqual({ sent: 0, skipped: 0, mocked: 0 });
+    expect(r24).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(mockSendTemplate).not.toHaveBeenCalled();
 
     const r3 = await sendReminders3h();
@@ -1045,7 +1081,8 @@ describe("17.6 — תרחישי חלון ו-catch-up (שעון מדומה, שע�
 
     const result = await sendReminders3h();
 
-    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 0 });
+    // §23 (23.4): התור פחות משעתיים מהריצה → מחוץ לטווח השאילתה הרחב (MIN_LEAD), לכן לא נספר בכלל (skipped 0)
+    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 0, canceled: 0 });
     expect(mockSendTemplate).not.toHaveBeenCalled();
     expect(mockMessageCreate).not.toHaveBeenCalled();
   });
@@ -1063,7 +1100,7 @@ describe("17.6 — תרחישי חלון ו-catch-up (שעון מדומה, שע�
 
     const result = await sendReminders24h();
 
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(mockMessageCreate).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
     expect(mockAppointmentUpdateMany).not.toHaveBeenCalled();
@@ -1075,7 +1112,7 @@ describe("17.6 — תרחישי חלון ו-catch-up (שעון מדומה, שע�
 
     const result = await sendReminders24h();
 
-    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 0, canceled: 0 });
     expect(mockAppointmentUpdateMany).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
   });
@@ -1189,7 +1226,7 @@ describe("17.7 — תקרת 3 כשלונות לתזכורות (לפני ה-claim
 
     const result = await sendReminders24h();
 
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(mockAppointmentUpdateMany).not.toHaveBeenCalled();
     expect(mockMessageCreate).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
@@ -1202,7 +1239,7 @@ describe("17.7 — תקרת 3 כשלונות לתזכורות (לפני ה-claim
 
     const result = await sendReminders24h();
 
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 }); // השליחה נכשלה (mock)
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 }); // השליחה נכשלה (mock)
     expect(mockAppointmentUpdateMany).toHaveBeenCalled();
     expect(mockSendTemplate).toHaveBeenCalledTimes(1);
   });
@@ -1269,7 +1306,7 @@ describe("17.7 — תקרת 3 כשלונות לתזכורות (לפני ה-claim
 
     const result = await sendReminders24h();
 
-    expect(result).toEqual({ sent: 0, skipped: 2, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 2, mocked: 0, canceled: 0 });
     const capLogs = warnSpy.mock.calls.filter((c: unknown[]) => String(c[0]).includes("דולגו"));
     expect(capLogs).toHaveLength(1);
     expect(String(capLogs[0][0])).toContain("2 הודעות דולגו");
@@ -1291,6 +1328,9 @@ describe("17.7 — תקרת 3 כשלונות לתזכורות (לפני ה-claim
 describe("17.8 — תזכורות במצב mock", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // §23 (23.4): now = מועד ה-due של התור (ברירת המחדל 24ש'; תורי 3ש' קובעים שעון משלהם)
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(dueFor("24h"));
     mockIsQuietHour.mockReturnValue(false);
     mockIsShabbat.mockReturnValue(false);
     mockMessageCreate.mockResolvedValue(FAKE_MESSAGE);
@@ -1308,6 +1348,7 @@ describe("17.8 — תזכורות במצב mock", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
   });
 
@@ -1320,7 +1361,7 @@ describe("17.8 — תזכורות במצב mock", () => {
     expect(mockSendTemplate).toHaveBeenCalledOnce();
     expect(mockAppointmentUpdateMany).not.toHaveBeenCalled();
     expect(mockAppointmentUpdate).not.toHaveBeenCalled();
-    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 1 });
+    expect(result).toEqual({ sent: 0, skipped: 0, mocked: 1, canceled: 0 });
   });
 
   it("mock: ריצה שנייה — כבר קיימת שורה לתור/תבנית → דילוג, בלי שורה נוספת", async () => {
@@ -1331,12 +1372,17 @@ describe("17.8 — תזכורות במצב mock", () => {
 
     expect(mockMessageFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { sourceType: "appointment", sourceId: "appt-1", templateId: "appointment_reminder_24h" },
+        where: {
+          sourceType: "appointment",
+          sourceId: "appt-1",
+          templateId: "appointment_reminder_24h",
+          status: { notIn: ["CANCELED", "RESTORED"] }, // 21.4
+        },
       })
     );
     expect(mockMessageCreate).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
   });
 
   it("mock: 10 ריצות על אותו תור (שורה נשמרת אחרי הראשונה) → שורת MOCK אחת בלבד", async () => {
@@ -1377,7 +1423,7 @@ describe("17.8 — תזכורות במצב mock", () => {
 
     expect(mockMessageCreate).not.toHaveBeenCalled();
     expect(mockSendTemplate).not.toHaveBeenCalled();
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("+972");
     warnSpy.mockRestore();
   });
@@ -1389,7 +1435,7 @@ describe("17.8 — תזכורות במצב mock", () => {
     const result = await sendReminders3h();
 
     expect(mockMessageCreate).not.toHaveBeenCalled();
-    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1, mocked: 0, canceled: 0 });
   });
 
   it("mock → real (רגרסיה מרכזית): שורת MOCK קיימת לא חוסמת — התזכורת נתפסת (claim) ונשלחת", async () => {
@@ -1406,6 +1452,6 @@ describe("17.8 — תזכורות במצב mock", () => {
     });
     expect(mockMessageCreate).toHaveBeenCalledOnce();
     expect(mockSendTemplate).toHaveBeenCalledOnce();
-    expect(result).toEqual({ sent: 1, skipped: 0, mocked: 0 });
+    expect(result).toEqual({ sent: 1, skipped: 0, mocked: 0, canceled: 0 });
   });
 });

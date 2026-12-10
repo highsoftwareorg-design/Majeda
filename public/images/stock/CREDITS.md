@@ -1,6 +1,6 @@
 # PLACEHOLDER — להחליף בתמונות אמיתיות מהקליניקה לפני פרודקשן
 
-תמונות הסטוק בתיקייה זו הן זמניות, ומשמשות **לאווירה בלבד** בדף הנחיתה (Hero, טיפולים, אודות, מפרידים/טקסטורות).
+תמונות הסטוק בתיקייה זו הן זמניות, ומשמשות **לאווירה בלבד** בדף הנחיתה (Hero, טיפולים, מפרידים/טקסטורות).
 
 ## מגבלות שימוש (חובה)
 
@@ -26,7 +26,5 @@
 | --- | --- | --- | --- | --- |
 | hero-clinic-treatment.webp | https://unsplash.com/photos/HtXyytr9304 | Look Studio (lookphoto) | Unsplash License | 2026-11-10 |
 | treatment-skincare-textures.webp | https://unsplash.com/photos/2tcm5faS9ig | ibnu ihza | Unsplash License | 2026-11-10 |
-| about-serum-dropper-gloved.webp | https://unsplash.com/photos/8BMr4l_2hgY | Amplitude Magazin | Unsplash License | 2026-11-10 |
 | product-serum-gold-dropper.webp | https://unsplash.com/photos/clear-glass-dropper-bottle-with-gold-cap-and-label-x0Opr053RHg | Avtar Singh | Unsplash License | 2026-11-05 |
-| texture-cream-smear-champagne.webp | https://unsplash.com/photos/white-cream-smear-on-beige-surface-kD9qprR6HBI | Kelsey Curtis | Unsplash License | 2026-11-05 |
 | texture-fabric-folds-ivory.webp | https://unsplash.com/photos/soft-flowing-fabric-with-gentle-folds-and-shadows-F2I0M0LDFJw | Pawel Czerwinski | Unsplash License | 2026-11-05 |

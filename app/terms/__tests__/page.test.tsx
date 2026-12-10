@@ -1,9 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import TermsOfUsePage, { metadata } from "@/app/terms/page";
+import {
+  LEGAL_ADDRESS,
+  LEGAL_BUSINESS_ID,
+  LEGAL_BUSINESS_NAME,
+  LEGAL_CONTACT_NAME,
+  LEGAL_CONTACT_PHONE_TEL,
+  LEGAL_JURISDICTION_CITY,
+} from "@/lib/legal/facts";
 
-/** תקנון ותנאי שימוש — דף סטטי (מודל: app/accessibility/page.tsx). */
+/** תקנון ותנאי שימוש — דף סטטי (מודל: app/accessibility/page.tsx). משימה 22.17: עודכן לנוסח המקוצר. */
 describe("/terms page", () => {
   it("renders with no axe violations", async () => {
     const { container } = render(<TermsOfUsePage />);
@@ -20,7 +28,9 @@ describe("/terms page", () => {
 
   it("renders the draft-notice aside", () => {
     render(<TermsOfUsePage />);
-    expect(screen.getByRole("note", { name: "סטטוס התקנון" })).toHaveTextContent("טיוטה");
+    const aside = screen.getByRole("note", { name: "סטטוס התקנון" });
+    expect(aside.tagName).toBe("ASIDE");
+    expect(aside).toHaveTextContent("טיוטה");
   });
 
   it("renders a back link to the home page", () => {
@@ -34,10 +44,35 @@ describe("/terms page", () => {
     expect(screen.getByRole("link", { name: "הצהרת הנגישות" })).toHaveAttribute("href", "/accessibility");
   });
 
-  it("marks clinic-fill values as placeholders", () => {
+  it("has zero placeholders (all clinic-fill values come from lib/legal/facts)", () => {
     const { container } = render(<TermsOfUsePage />);
-    const placeholders = container.querySelectorAll("[data-placeholder]");
-    expect(placeholders.length).toBeGreaterThanOrEqual(1);
-    placeholders.forEach((el) => expect(el).toHaveTextContent(/^\[למילוי ע״י הקליניקה: .+\]$/));
+    expect(container.querySelectorAll("[data-placeholder]")).toHaveLength(0);
+    expect(container.textContent).not.toContain("למילוי ע״י הקליניקה");
+  });
+
+  it("contains the business identity, address, jurisdiction city and cancellation terms", () => {
+    const { container } = render(<TermsOfUsePage />);
+    const text = container.textContent ?? "";
+    expect(text).toContain(LEGAL_BUSINESS_NAME);
+    expect(text).toContain(LEGAL_BUSINESS_ID);
+    expect(text).toContain(LEGAL_ADDRESS);
+    expect(text).toContain(LEGAL_JURISDICTION_CITY);
+    expect(text).toContain("24 שעות");
+    expect(text).toContain("100 ₪");
+  });
+
+  it("omits price list, VAT, payment methods and email", () => {
+    const { container } = render(<TermsOfUsePage />);
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/מע״מ|דוא״ל|mailto|@|אמצעי תשלום|כרטיס אשראי|מחירון|רשימת מחירים/);
+    expect(container.querySelector('a[href^="mailto:"]')).toBeNull();
+  });
+
+  it("lists the manager as contact with a tel link and no email row", () => {
+    render(<TermsOfUsePage />);
+    const contact = screen.getByRole("region", { name: "10. יצירת קשר" });
+    expect(within(contact).getByText(LEGAL_CONTACT_NAME)).toBeInTheDocument();
+    expect(within(contact).getByRole("link")).toHaveAttribute("href", `tel:${LEGAL_CONTACT_PHONE_TEL}`);
+    expect(within(contact).queryByText("דוא״ל")).toBeNull();
   });
 });

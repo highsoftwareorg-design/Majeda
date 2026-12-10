@@ -182,8 +182,8 @@ describe("task 5.6 — POST: חפיפת מטפל/ת מחזירה 409 עם הוד
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     const res = await POST(req);
 
@@ -198,8 +198,8 @@ describe("task 5.6 — POST: חפיפת מטפל/ת מחזירה 409 עם הוד
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     const res = await POST(req);
     const body = await res.json();
@@ -212,8 +212,8 @@ describe("task 5.6 — POST: חפיפת מטפל/ת מחזירה 409 עם הוד
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     await POST(req);
 
@@ -228,8 +228,8 @@ describe("task 5.6 — POST: חפיפת מטפל/ת מחזירה 409 עם הוד
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     await POST(req);
 
@@ -252,8 +252,8 @@ describe("task 5.6 — POST: חפיפת חדר מחזירה 409 עם הודעת 
       clientId: "client-1",
       therapist: "שרה",
       room: "חדר 1",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     const res = await POST(req);
 
@@ -269,8 +269,8 @@ describe("task 5.6 — POST: חפיפת חדר מחזירה 409 עם הודעת 
       clientId: "client-1",
       therapist: "שרה",
       room: "חדר 1",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     const res = await POST(req);
     const body = await res.json();
@@ -283,8 +283,8 @@ describe("task 5.6 — POST: חפיפת חדר מחזירה 409 עם הודעת 
       clientId: "client-1",
       therapist: "שרה",
       room: "חדר 1",
-      startTime: "2026-11-10T10:30:00.000Z",
-      endTime: "2026-11-10T11:30:00.000Z",
+      startTime: "2027-11-10T10:30:00.000Z",
+      endTime: "2027-11-10T11:30:00.000Z",
     });
     await POST(req);
 
@@ -307,8 +307,8 @@ describe("task 5.6 — POST: ללא חפיפה — יצירה מוצלחת", () 
       clientId: "client-1",
       therapist: "שרה",
       room: "חדר 2",
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T13:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T13:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -323,8 +323,8 @@ describe("task 5.6 — POST: ללא חפיפה — יצירה מוצלחת", () 
       clientId: "client-1",
       therapist: "שרה",
       room: "חדר 2",
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T13:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T13:00:00.000Z",
     });
     await POST(req);
 
@@ -336,8 +336,8 @@ describe("task 5.6 — POST: ללא חפיפה — יצירה מוצלחת", () 
     const req = makePostRequest({
       clientId: "client-2",
       therapist: "שרה", // מטפל/ת שונה
-      startTime: "2026-11-10T10:00:00.000Z", // אותה שעה כמו תור קיים
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z", // אותה שעה כמו תור קיים
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await POST(req);
 
@@ -376,8 +376,8 @@ describe("task 5.6 — PATCH: חפיפת מטפל/ת בעדכון מחזירה 4
 
   it("מחזיר 409 כאשר עדכון startTime/endTime יוצר חפיפה למטפל/ת הקיים/ת", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T13:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T13:00:00.000Z",
     });
     const res = await PATCH(req, routeCtx);
 
@@ -390,8 +390,8 @@ describe("task 5.6 — PATCH: חפיפת מטפל/ת בעדכון מחזירה 4
 
   it("prisma.appointment.update לא נקרא כאשר יש חפיפה בעדכון", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T13:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T13:00:00.000Z",
     });
     await PATCH(req, routeCtx);
 
@@ -400,8 +400,8 @@ describe("task 5.6 — PATCH: חפיפת מטפל/ת בעדכון מחזירה 4
 
   it("checkAppointmentConflict נקרא עם excludeId שווה ל-id של התור המעודכן", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T12:00:00.000Z",
-      endTime: "2026-11-10T13:00:00.000Z",
+      startTime: "2027-11-10T12:00:00.000Z",
+      endTime: "2027-11-10T13:00:00.000Z",
     });
     await PATCH(req, routeCtx);
 
@@ -461,8 +461,8 @@ describe("task 5.6 — PATCH: עדכון זמן ללא חפיפה — נשמר �
 
   it("מחזיר 200 כאשר עדכון זמן אינו יוצר חפיפה", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T14:00:00.000Z",
-      endTime: "2026-11-10T15:00:00.000Z",
+      startTime: "2027-11-10T14:00:00.000Z",
+      endTime: "2027-11-10T15:00:00.000Z",
     });
     const res = await PATCH(req, routeCtx);
 
@@ -473,8 +473,8 @@ describe("task 5.6 — PATCH: עדכון זמן ללא חפיפה — נשמר �
 
   it("prisma.appointment.update נקרא כאשר עדכון זמן אינו יוצר חפיפה", async () => {
     const [req, routeCtx] = makePatchRequest("appt-1", {
-      startTime: "2026-11-10T14:00:00.000Z",
-      endTime: "2026-11-10T15:00:00.000Z",
+      startTime: "2027-11-10T14:00:00.000Z",
+      endTime: "2027-11-10T15:00:00.000Z",
     });
     await PATCH(req, routeCtx);
 
@@ -485,8 +485,8 @@ describe("task 5.6 — PATCH: עדכון זמן ללא חפיפה — נשמר �
     // שינוי חדר: חדר 1 → חדר 2, אך checkAppointmentConflict מחזיר hasConflict: false
     const [req, routeCtx] = makePatchRequest("appt-1", {
       room: "חדר 2",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
     });
     const res = await PATCH(req, routeCtx);
 

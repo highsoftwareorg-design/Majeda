@@ -16,7 +16,7 @@
  * הדיאלוג תרוץ (הדיאלוג מחזיר null כשאין פריט). החזרת הפוקוס: `returnFocusRef` מצביע לכרטיס
  * שפתח את הדיאלוג (ה-refs של הכרטיסים נאספים ב-`cardRefs`).
  *
- * עיצוב: רצועה בהירה (champagne-wash, `data-band="light"`), eyebrow `01 / הטיפולים`, כותרת
+ * עיצוב: רצועה בהירה (champagne-wash, `data-band="light"`), כותרת
  * David Libre, תמונת אווירה בראש הסקשן (`SECTION_IMAGES.treatments`, ללא תמונות של אנשים או
  * מכשירים בכרטיסים). תוכן מלא מ-`TREATMENT_MENU` (ללא מחירים, ללא הבטחות תוצאה).
  *
@@ -65,6 +65,7 @@ export function TreatmentMenuSection() {
       id="treatments"
       data-treatments
       data-treatment-menu
+      data-reveal-section
       data-band="light"
       data-band-tone="champagne"
       className="w-full bg-champagne-wash px-gutter py-section"
@@ -72,10 +73,7 @@ export function TreatmentMenuSection() {
     >
       <div className="mx-auto flex w-full max-w-landing flex-col gap-stack">
         <div className="grid w-full grid-cols-1 items-end gap-stack lg:grid-cols-[5fr_7fr] lg:gap-grid">
-          <header data-section-heading className="flex flex-col items-start gap-6">
-            <p className="font-body text-xs font-semibold uppercase tracking-widest text-gold-deep">
-              01 / הטיפולים
-            </p>
+          <header data-section-heading data-reveal="heading" className="flex flex-col items-start gap-6">
             <h2
               id="treatments-heading"
               className="measure-heading font-heading text-h2 font-medium text-charcoal"
@@ -83,7 +81,7 @@ export function TreatmentMenuSection() {
               הטיפולים <em className="italic">שלנו</em>
             </h2>
             <span aria-hidden="true" className="rule-gilded" />
-            <p className="measure-prose text-body text-taupe">
+            <p data-reveal="text" className="measure-prose text-body text-taupe">
               בחרו תחום כדי לגלות את הטיפולים והמכשירים שלנו, ולחצו על כרטיס לפרטים נוספים.
               לקביעת תור או להתאמה אישית, נשמח שתפנו אלינו.
             </p>
@@ -91,6 +89,7 @@ export function TreatmentMenuSection() {
 
           <div
             data-landing-image="treatments"
+            data-reveal="media"
             className="frame-zoom frame-hairline-light relative aspect-landscape w-full overflow-hidden rounded-frame bg-sand"
           >
             <div data-landing-parallax className="absolute inset-0">

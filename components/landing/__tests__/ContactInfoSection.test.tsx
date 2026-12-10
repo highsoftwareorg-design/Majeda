@@ -9,6 +9,13 @@ describe("ContactInfoSection", () => {
     expect(heading).toBeInTheDocument();
   });
 
+  it("does not render the eyebrow label '05 / בואו לבקר' (removed in 22.4)", () => {
+    const { container } = render(<ContactInfoSection />);
+    expect(screen.queryByText(/05 \//)).not.toBeInTheDocument();
+    expect(screen.queryByText("בואו לבקר")).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/בואו לבקר/);
+  });
+
   it("renders address text", () => {
     render(<ContactInfoSection />);
     expect(screen.getByText("כתובת")).toBeInTheDocument();

@@ -3,6 +3,14 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Footer } from "@/components/landing/Footer";
+import {
+  LEGAL_ACCESS_PHYSICAL_TEXT,
+  LEGAL_ADDRESS,
+  LEGAL_CONTACT_NAME,
+  LEGAL_CONTACT_PHONE_DISPLAY,
+  LEGAL_CONTACT_PHONE_TEL,
+  LEGAL_EFFECTIVE_DATE,
+} from "@/lib/legal/facts";
 
 /**
  * משימה 2.18 — הצהרת נגישות (מחליפה את הקישור שהוביל לעמוד שלא היה קיים מאז 2.8).
@@ -10,6 +18,9 @@ import { Footer } from "@/components/landing/Footer";
  * תבנית בלבד: ההצהרה מתארת רק את מה שבוצע בפועל בפרויקט, מציינת את התקן כ*יעד* (לא כעמידה
  * מאושרת), ומסמנת בבירור את כל הפרטים שהקליניקה צריכה למלא. לפני פרסום בפרודקשן — סקירה
  * ואישור של יועץ/ת נגישות מורשה/ית (PLAN.md, Notes/Risks 2.18).
+ *
+ * משימה 22.14 — קיצור: רשימת ההתאמות מצומצמת לפריטים שנכונים בקוד; ערכי הקשר, הנגישות הפיזית
+ * והתאריך מגיעים מ-`lib/legal/facts.ts` בלבד (ללא ערכים שלא נמסרו והללו אינם `ToFill`).
  *
  * עיצוב: רצועת כותרת כהה (bg-ink-glow, כמו ה-Hero) כ"רגע" היחיד; גוף ההצהרה על רקע בהיר
  * לקריאה רציפה (charcoal על champagne/porcelain 15+:1, charcoal על blush 13.05:1), measure-prose,
@@ -20,15 +31,6 @@ export const metadata: Metadata = {
   title: "הצהרת נגישות",
   description: "הצהרת הנגישות של אתר MAJIDA Beauté Center: התאמות שבוצעו, מגבלות ידועות ודרכי פנייה.",
 };
-
-/** ערך שהקליניקה חייבת להשלים — מסומן חזותית ובטקסט. */
-function ToFill({ children }: { children: ReactNode }) {
-  return (
-    <span className="rounded-sm bg-blush px-1.5 font-semibold text-charcoal" data-placeholder="">
-      [למילוי ע״י הקליניקה: {children}]
-    </span>
-  );
-}
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -41,21 +43,28 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
+function ContactPhoneLink() {
+  return (
+    <a
+      href={`tel:${LEGAL_CONTACT_PHONE_TEL}`}
+      className="inline-flex min-h-11 items-center underline decoration-gold-dark underline-offset-4 hover:text-gold-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-dark"
+    >
+      <bdi dir="ltr">{LEGAL_CONTACT_PHONE_DISPLAY}</bdi>
+    </a>
+  );
+}
+
 const ADJUSTMENTS = [
-  "האתר כתוב בעברית ומוגדר כמסמך מימין לשמאל (lang=\"he\", dir=\"rtl\"), כך שקוראי מסך מקריאים אותו בשפה ובכיוון הנכונים.",
-  "מבנה סמנטי: כותרות בהיררכיה, אזורי ניווט ותוכן מסומנים, וקישורים וכפתורים עם שמות נגישים בעברית.",
-  "ניווט מלא במקלדת עם סימון פוקוס נראה לעין; אלמנט שמקבל פוקוס מוצג במלואו גם כשאנימציית הכניסה שלו טרם הסתיימה.",
+  "האתר כתוב בעברית ומוגדר כמסמך מימין לשמאל (lang=\"he\", dir=\"rtl\"); מבנה סמנטי עם כותרות בהיררכיה, ניווט מלא במקלדת עם סימון פוקוס נראה לעין, וקישורים וכפתורים עם שמות נגישים בעברית.",
   "ניגודיות צבעים: צירופי טקסט ורקע נבדקו בחישוב לפי נוסחת WCAG ועומדים על יחס של 4.5:1 לפחות לטקסט רגיל.",
-  "טופס יצירת הקשר: לכל שדה תווית טקסט קבועה, ושדה הטלפון מציג מקלדת מספרים בנייד; הודעות שגיאה מקושרות לשדה הרלוונטי, והודעות שגיאה ואישור מוצגות כטקסט.",
+  "טופס יצירת הקשר: לכל שדה תווית טקסט קבועה, ושדה הטלפון מציג מקלדת מספרים בנייד; הודעות שגיאה מקושרות לשדה הרלוונטי ומוצגות כטקסט.",
   "תצוגה מותאמת לנייד ולטאבלט, ואזורי לחיצה בגודל 44 פיקסלים לפחות.",
   "אנימציות: כיבוד הגדרת \"הפחתת תנועה\" של מערכת ההפעלה, ואפשרות לעצור את כל האנימציות דרך תפריט הנגישות.",
   "תפריט נגישות פנימי (ללא תוסף חיצוני) הזמין בכל עמוד: הגדלה והקטנה של הטקסט, ניגודיות גבוהה, גווני אפור, הדגשת קישורים, גופן קריא, עצירת אנימציות, סמן עכבר מוגדל ואיפוס. ההגדרות נשמרות בדפדפן בלבד.",
-  "בדיקות נגישות אוטומטיות (axe-core) מורצות על רכיבי האתר כחלק מתהליך הפיתוח.",
 ];
 
 const LIMITATIONS = [
   "האתר טרם עבר בדיקת נגישות מלאה על ידי מורשה/ית נגישות, וטרם נבדק באופן ידני מלא עם קוראי מסך שונים.",
-  "חלק מהתמונות באתר (גלריית לפני/אחרי ודיוקנאות הצוות) הן עדיין תמונות זמניות מעוצבות, שיוחלפו בתמונות אמיתיות עם טקסט חלופי מתאים.",
   "הפסקת האנימציות חלה מיד; ביטול ההפסקה ייכנס לתוקף רק לאחר רענון הדף.",
 ];
 
@@ -90,8 +99,7 @@ export default function AccessibilityStatementPage() {
           >
             <p>
               <strong className="font-semibold">טיוטה:</strong> הצהרה זו היא תבנית ראשונית. היא טעונה
-              סקירה ואישור של יועץ/ת נגישות מורשה/ית, והשלמת הפרטים המסומנים על ידי הקליניקה, לפני
-              פרסום רשמי.
+              סקירה ואישור של יועץ/ת נגישות מורשה/ית לפני פרסום רשמי.
             </p>
           </aside>
 
@@ -130,9 +138,7 @@ export default function AccessibilityStatementPage() {
             </Section>
 
             <Section id="physical" title="הסדרי נגישות בקליניקה">
-              <p>
-                <ToFill>פירוט הסדרי הנגישות הפיזיים בקליניקה — חניה, כניסה, מעליות, שירותים וכדומה</ToFill>
-              </p>
+              <p>{LEGAL_ACCESS_PHYSICAL_TEXT}.</p>
             </Section>
 
             <Section id="contact" title="פנייה בנושא נגישות">
@@ -143,27 +149,19 @@ export default function AccessibilityStatementPage() {
               </p>
               <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg border border-hairline-light bg-porcelain p-5 sm:grid-cols-[auto_1fr]">
                 <dt className="font-semibold">רכז/ת הנגישות</dt>
-                <dd>
-                  <ToFill>שם מלא</ToFill>
-                </dd>
+                <dd>{LEGAL_CONTACT_NAME}</dd>
                 <dt className="font-semibold">טלפון</dt>
                 <dd>
-                  <ToFill>מספר טלפון</ToFill>
+                  <ContactPhoneLink />
                 </dd>
-                <dt className="font-semibold">דוא״ל</dt>
-                <dd>
-                  <ToFill>כתובת דוא״ל</ToFill>
-                </dd>
-                <dt className="font-semibold">כתובת למשלוח דואר</dt>
-                <dd>
-                  <ToFill>כתובת הקליניקה</ToFill>
-                </dd>
+                <dt className="font-semibold">כתובת</dt>
+                <dd>{LEGAL_ADDRESS}</dd>
               </dl>
             </Section>
 
             <Section id="updated" title="עדכון ההצהרה">
               <p>
-                תאריך הסקירה האחרונה של הצהרה זו: <ToFill>תאריך בפורמט DD/MM/YYYY</ToFill>
+                תאריך הסקירה האחרונה של הצהרה זו: <bdi>{LEGAL_EFFECTIVE_DATE}</bdi>
               </p>
             </Section>
           </div>

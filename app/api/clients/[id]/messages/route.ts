@@ -30,7 +30,7 @@ export async function GET(
       deliveredAt: true,
       readAt: true,
       createdAt: true,
-      content: true,
+      // content לא נשלף: הממשק אינו צורך אותו, והוא עלול להכיל טלפון/מזהה מבצע (§11)
     },
   });
   return NextResponse.json(messages);

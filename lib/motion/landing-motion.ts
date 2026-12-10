@@ -19,8 +19,11 @@ export const LANDING_MOTION_HALT_ATTR = "data-reduce-motion";
 /** אירוע פנימי: סקשן שנטען ב-Suspense סיים hydration ומוכן לאנימציה. */
 export const LANDING_MOTION_SECTION_READY_EVENT = "landing-motion:section-ready";
 
-/** סקשנים שמגיעים ב-streaming (עטופים ב-Suspense ב-app/page.tsx). */
-export type StreamedLandingSection = "treatments" | "contact-form";
+/**
+ * סקשנים שמגיעים ב-streaming (עטופים ב-Suspense ב-app/page.tsx).
+ * משימה 22.23: "treatments" הוסר — סקשן הטיפולים נמצא ב-DOM בעת ה-hydration ומופעל ישירות.
+ */
+export type StreamedLandingSection = "contact-form";
 
 const readySections = new Set<StreamedLandingSection>();
 

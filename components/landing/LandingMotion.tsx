@@ -53,8 +53,7 @@ ensurePluginsRegistered();
  *    none ללא transition.
  * 3. clearProps של opacity/transition בלבד — ההסרה משנה 1→1 (ללא שינוי נראה), אין מה להנפיש.
  */
-// 2.22: גם clipPath — חשיפת התמונות (inset) לא משאירה clip-path inline אחרי הסיום.
-const SETTLE_CLEAR_TRANSFORM = "transform,transformOrigin,clipPath";
+const SETTLE_CLEAR_TRANSFORM = "transform,transformOrigin";
 const SETTLE_CLEAR_REST = "opacity,transition";
 
 function settleRevealed(targets: Element[]): void {
@@ -92,7 +91,17 @@ function settleRevealed(targets: Element[]): void {
  * ה-Server Components של הסקשנים או לשנות את מבנה ה-DOM שלהם.
  */
 
-type MotionTokens = { ease: string; base: number; slow: number };
+type MotionTokens = {
+  ease: string;
+  base: number;
+  slow: number;
+  /** --duration-reveal (900ms): כניסת מדיה/מילים ב-Hero */
+  reveal: number;
+  /** --duration-hero (1800ms): רקע ה-Hero */
+  hero: number;
+  /** --stagger-reveal (120ms): הפרש בין מילים */
+  stagger: number;
+};
 
 /** קריאת טוקני התנועה מ-CSS (fallback לערכי 2.11 אם המשתנה חסר, למשל ב-jsdom). */
 function readMotionTokens(): MotionTokens {
@@ -118,6 +127,9 @@ function readMotionTokens(): MotionTokens {
     ease,
     base: toSeconds("--duration-base", 0.32),
     slow: toSeconds("--duration-slow", 0.7),
+    reveal: toSeconds("--duration-reveal", 0.9),
+    hero: toSeconds("--duration-hero", 1.8),
+    stagger: toSeconds("--stagger-reveal", 0.12),
   };
 }
 
@@ -142,20 +154,23 @@ function belowFold(elements: Element[]): Element[] {
  *     - תמונות האווירה: scale קבוע 1.08 (4% שוליים לכל צד) ו-yPercent ‎-3 → 3 לאורך מעבר התמונה
  *       ב-viewport ("top bottom" → "bottom top"). |3%| < 4% → אין חשיפת שוליים.
  *     ScrollTrigger אחד לכל תמונה (4 בסך הכול), scrub מוחלק קל.
- * (2) חשיפת clip (inset) פעם אחת בכניסה ל-viewport — על המכל, סימטרית (אותו ערך ב-inline-start
- *     וב-inline-end) ולכן בטוחה ל-RTL. דרך reveal() הקיים: רק מתחת לקו הגלילה, רק בענף
- *     no-preference, ו-settleRevealed מסיר את ה-clip-path ה-inline בסיום.
- *     ה-Hero לא מקבל clip — הוא רקע מלא וכבר נראה בטעינה; הרגע המתוזמר שלו נשאר ה-timeline של 2.16.
+ * (2) חשיפת clip (inset) של התמונות הוחלפה ב-22.23 (media = y + opacity בתוך מנוע הסקשנים).
+ *     ה-Hero לא מקבל חשיפה נוספת — הוא רקע מלא וכבר נראה בטעינה; הרגע המתוזמר שלו נשאר ה-timeline של 2.16.
  */
 const PARALLAX_SCALE = 1.08;
 const PARALLAX_Y_PERCENT = 3; // < (PARALLAX_SCALE - 1) / 2 * 100 = 4 → אין חשיפת שוליים
 const PARALLAX_SCRUB = 0.6;
 
-type RevealSpec = {
-  from: gsap.TweenVars;
-  to: gsap.TweenVars;
-  stagger: number;
-};
+/*
+ * משימה 22.23 — מנוע חשיפת סקשנים גנרי (מחליף את החשיפות הנקודתיות ואת ענף treatments המת):
+ * לכל `[data-reveal-section]` ScrollTrigger יחיד (`once`, `top 80%`) שמנגן timeline קצר:
+ * heading → text → media → קבוצה אחרונה (כרטיסי טיפולים / פריטי קשר / פאנל הטופס).
+ * כל יעד: y 16 + opacity, משך `--duration-reveal`, `--ease-luxe`; הקבוצה האחרונה מתפרשת
+ * על `--stagger-reveal` × 4 בסך הכול (ולא לכל פריט), כדי שכרטיסים בפאנלים מאוחרים לא ייחשפו מאוחר מדי.
+ * רק יעדים מתחת לקו הגלילה מקבלים מצב התחלה; סיום דרך settleRevealed (ללא inline שנשאר).
+ */
+const REVEAL_Y = 16;
+const REVEAL_LAST_SELECTOR = "li[data-treatment-card], [data-contact-item], [data-contact-form-panel]";
 
 export function LandingMotion() {
   const markerRef = useRef<HTMLSpanElement>(null);
@@ -175,7 +190,13 @@ export function LandingMotion() {
     mm.add(
       "(prefers-reduced-motion: no-preference)",
       (context) => {
-        const { ease, base, slow } = readMotionTokens();
+        const {
+          ease,
+          base,
+          reveal: revealDur,
+          hero: heroDur,
+          stagger: staggerDur,
+        } = readMotionTokens();
         const rtl = getComputedStyle(root).direction === "rtl";
         // נבדק פעם אחת (לא כתנאי matchMedia) כדי ששינוי רוחב לא יפעיל מחדש את ה-Hero.
         const isDesktop = window.matchMedia("(min-width: 64rem)").matches; // Tailwind lg
@@ -189,37 +210,6 @@ export function LandingMotion() {
          */
         /** יעדים שמצב ההתחלה (המוסתר) הוחל עליהם ועדיין לא הושלמה חשיפתם. */
         const unrevealed = new Set<Element>();
-
-        /** חשיפה חד-פעמית בגלילה, מקובצת (ScrollTrigger.batch) עם stagger. */
-        const reveal = (targets: Element[], spec: RevealSpec) => {
-          const pending = belowFold(targets); // קריאות קודם...
-          if (pending.length === 0) return;
-          gsap.set(pending, { ...spec.from, transition: "none" }); // ...ואז כתיבה אחת
-          pending.forEach((el) => unrevealed.add(el));
-          ScrollTrigger.batch(pending, {
-            start: "top 88%",
-            once: true,
-            onEnter: (batch) => {
-              // יעד שכבר נחשף (למשל בגלל פוקוס) לא מונפש שוב
-              const live = batch.filter((el) => unrevealed.has(el));
-              if (live.length === 0) return;
-              // context.add — כדי שגם tweens שנוצרים מאוחר יבוטלו ב-revert/unmount
-              context.add(() =>
-                gsap.to(live, {
-                  ...spec.to,
-                  ease,
-                  stagger: spec.stagger,
-                  overwrite: true,
-                  // לא clearProps של ה-tween (מסיר opacity+transition יחד) — סיום בטוח:
-                  onComplete: () => {
-                    live.forEach((el) => unrevealed.delete(el));
-                    settleRevealed(live);
-                  },
-                }),
-              );
-            },
-          });
-        };
 
         /**
          * 2.22 — parallax עדין (scrub) על השכבה הפנימית של תמונה. ראו ההערה מעל PARALLAX_SCALE.
@@ -248,15 +238,7 @@ export function LandingMotion() {
           });
         };
 
-        /** 2.22 — חשיפת clip סימטרית (פעם אחת) של מכל תמונה; הסיום החוצה (שלילי) כולל את קו המסגרת. */
-        const revealImage = (targets: Element[], fromInset: string, toInset: string) =>
-          reveal(targets, {
-            from: { clipPath: fromInset },
-            to: { clipPath: toInset, duration: slow * 1.4 },
-            stagger: 0,
-          });
-
-        // ---- Hero: הרגע המתוזמר היחיד (≈1.1s) ----
+        // ---- Hero: הרגע המתוזמר היחיד (≈1.8s = --duration-hero) ----
         const hero = q("[data-hero]")[0];
         let heroTimeline: gsap.core.Timeline | null = null;
         let heroTargets: Element[] = [];
@@ -264,13 +246,20 @@ export function LandingMotion() {
           heroPlayed = true;
           const ruleOrigin = isDesktop ? (rtl ? "100% 50%" : "0% 50%") : "50% 50%";
           const lift = base * 1.5;
+          // (א) רקע: המכל [data-hero-image] (לא השכבה [data-landing-parallax] של 2.22) — scale 1.08→1.
+          const bg = q("[data-hero-image]");
+          // (ב) לוגו: scale 1.08→1 + opacity 0→1.
           const media = q("[data-hero-media]");
-          const title = q("[data-hero-title]");
+          // (ג) מילים: חשיפה מדורגת בסדר DOM (= סדר קריאה ב-RTL).
+          const words = q("[data-hero-word]");
           const rule = q("[data-hero-rule]");
           const promise = q("[data-hero-promise]");
           const cta = q("[data-hero-cta]"); // Button עם transition-all — ראו הערה למעלה
-          heroTargets = [...media, ...title, ...rule, ...promise, ...cta];
+          // will-change רק על שתי השכבות שמונפשות ברצף, ומוסר בסיומו.
+          const moving = [...bg, ...media];
+          heroTargets = [...media, ...words, ...rule, ...promise, ...cta];
           gsap.set(heroTargets, { transition: "none" });
+          gsap.set(moving, { willChange: "transform" });
           heroTimeline = gsap
             .timeline({
               defaults: { ease },
@@ -278,10 +267,17 @@ export function LandingMotion() {
                 // גם scaleX של הקו המוזהב חוזר ל-1 דרך scale:1; ואז clearProps בטוח.
                 settleRevealed(heroTargets);
                 heroTargets = [];
+                gsap.set(moving, { clearProps: "transform,willChange" });
               },
             })
-            .fromTo(media, { opacity: 0, y: 16, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: slow }, 0)
-            .fromTo(title, { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: slow }, 0.1)
+            .fromTo(bg, { scale: 1.08 }, { scale: 1, duration: heroDur }, 0)
+            .fromTo(media, { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: revealDur }, 0)
+            .fromTo(
+              words,
+              { opacity: 0, y: 18 },
+              { opacity: 1, y: 0, duration: revealDur, stagger: staggerDur },
+              0.1,
+            )
             .fromTo(
               rule,
               { scaleX: 0, transformOrigin: ruleOrigin },
@@ -289,7 +285,8 @@ export function LandingMotion() {
               0.35,
             )
             .fromTo(promise, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: lift }, 0.5)
-            .fromTo(cta, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: lift }, 0.62);
+            // CTA אחרון: y בלבד — ללא opacity (נשאר גלוי ולחיץ לאורך כל הרצף).
+            .fromTo(cta, { y: 12 }, { y: 0, duration: lift }, 0.7);
         }
         // 2.22 — scale-on-scroll לתמונת ה-Hero: אלמנט אחר מזה של ה-timeline ([data-hero-media]/טקסט),
         // ולכן אין התנגשות. ה-trigger הוא הסקשן (המכל עצמו מוסתר במצב ניגודיות גבוהה).
@@ -314,63 +311,81 @@ export function LandingMotion() {
         };
         root.addEventListener("focusin", onFocusIn);
 
-        // ---- סקשנים סטטיים (חלק מה-shell) — חשיפה מינימלית ושונה לכל אחד ----
-        // אודות: הטקסט עולה מעט.
-        reveal(q("[data-about-copy]"), {
-          from: { opacity: 0, y: 16 },
-          to: { opacity: 1, y: 0, duration: slow },
-          stagger: 0,
-        });
-        // 2.22 — תמונות האווירה הסטטיות: חשיפת clip סימטרית + parallax על השכבה הפנימית.
-        // מפריד: "רצועה נפתחת" אנכית בלבד; אודות: מסגרת שנפתחת מהמרכז, הסיום כולל את קו המסגרת.
-        const divider = q('[data-landing-image="divider"]')[0];
-        const about = q('[data-landing-image="about"]')[0];
-        revealImage(divider ? [divider] : [], "inset(22% 0% 22% 0%)", "inset(0% 0% 0% 0%)");
-        revealImage(about ? [about] : [], "inset(10% 8% 10% 8%)", "inset(-6% -6% -6% -6%)");
-        parallax(divider, divider, "atmosphere");
-        parallax(about, about, "atmosphere");
-        // פרטי קשר: רמז קטן בלבד.
-        reveal(q("[data-contact-item]"), {
-          from: { opacity: 0, y: 8 },
-          to: { opacity: 1, y: 0, duration: base * 1.5 },
-          stagger: 0.08,
-        });
+        // ---- 22.23 — מנוע חשיפת סקשנים: ScrollTrigger יחיד לכל [data-reveal-section] ----
+        const revealSetup = new Set<Element>();
+        const setupSectionReveal = (section: Element) => {
+          if (revealSetup.has(section)) return;
+          revealSetup.add(section);
+          const pick = (selector: string) => belowFold(Array.from(section.querySelectorAll(selector)));
+          const steps = [
+            { els: pick('[data-reveal="heading"]'), stagger: 0 },
+            { els: pick('[data-reveal="text"]'), stagger: 0 },
+            { els: pick('[data-reveal="media"]'), stagger: 0 },
+            { els: pick(REVEAL_LAST_SELECTOR), stagger: { amount: staggerDur * 4 } },
+          ].filter((step) => step.els.length > 0);
+          const all = steps.flatMap((step) => step.els);
+          if (all.length === 0) return; // הסקשן מעל הקפל — התוכן נשאר גלוי כמות שהוא
+          gsap.set(all, { opacity: 0, y: REVEAL_Y, transition: "none" }); // קריאות קודם, כתיבה אחת
+          all.forEach((el) => unrevealed.add(el));
+
+          // 22.24 — הקו המוזהב (.rule-gilded) שמתחת לכותרת הסקשן: נמשך scaleX 0→1 מיד אחרי
+          // הכותרת. דקורטיבי בלבד (aria-hidden) ולא מקבל opacity — לכן לא נכנס ל-unrevealed.
+          // transformOrigin לפי כיוון המסמך: בקצה ההתחלה (ימין ב-RTL). גלוי ב-SSR (ללא מצב התחלה).
+          const ruleOrigin = rtl ? "100% 50%" : "0% 50%";
+          const rules = belowFold(Array.from(section.querySelectorAll("[data-section-heading] .rule-gilded")));
+          if (rules.length > 0) gsap.set(rules, { scaleX: 0, transformOrigin: ruleOrigin, transition: "none", willChange: "transform" });
+
+          // חפיפה של חצי משך בין השלבים: הרצף כולו כ-1.5-2 שניות, לא מדורג שלב-שלב.
+          const tl = gsap.timeline({
+            paused: true,
+            defaults: { ease },
+            onComplete: () => {
+              all.forEach((el) => unrevealed.delete(el));
+              settleRevealed(all);
+              if (rules.length > 0) {
+                settleRevealed(rules); // מנקה transform (scaleX) ו-transformOrigin
+                gsap.set(rules, { clearProps: "willChange" });
+              }
+            },
+          });
+          steps.forEach((step, index) => {
+            tl.to(
+              step.els,
+              { opacity: 1, y: 0, duration: revealDur, stagger: step.stagger },
+              index * revealDur * 0.5,
+            );
+          });
+          // הקו נמשך מיד אחרי הכותרת (position = סוף החפיפה הראשונה), משך ~1.0s.
+          if (rules.length > 0) {
+            tl.fromTo(
+              rules,
+              { scaleX: 0, transformOrigin: ruleOrigin },
+              { scaleX: 1, transformOrigin: ruleOrigin, duration: revealDur * 1.1 },
+              revealDur * 0.5,
+            );
+          }
+          ScrollTrigger.create({
+            trigger: section,
+            start: "top 80%",
+            once: true,
+            onEnter: () => tl.play(),
+          });
+        };
+        const setupSections = () => q("[data-reveal-section]").forEach(setupSectionReveal);
+
+        // 22.23 — תמונת האווירה של הטיפולים: parallax בלבד (החשיפה שלה דרך media של הסקשן).
+        // הסקשן נמצא ב-DOM בעת ה-hydration (לא Suspense), ולכן מופעל ישירות.
+        const treatmentsImage = q('[data-landing-image="treatments"]')[0];
+        parallax(treatmentsImage, treatmentsImage, "atmosphere");
+        setupSections();
 
         // ---- סקשנים streamed (Suspense) — רק אחרי שה-boundary סיים hydration ----
+        // (כרגע: פאנל הטופס בלבד; הוא מצטרף למנוע הסקשנים באותו אופן.)
         const done = new Set<StreamedLandingSection>();
         const setupStreamed = (section: StreamedLandingSection) => {
           if (done.has(section)) return;
           done.add(section);
-          context.add(() => {
-            if (section === "treatments") {
-              // "תפריט" — שורות דקות נחשפות במהירות, stagger קצר.
-              reveal(q("[data-treatment-item]"), {
-                from: { opacity: 0, y: 12 },
-                to: { opacity: 1, y: 0, duration: base * 1.5 },
-                stagger: 0.05,
-              });
-              // 2.22 — תמונת האווירה של הטיפולים (בתוך ה-boundary ה-streamed).
-              const treatmentsImage = q('[data-landing-image="treatments"]')[0];
-              revealImage(
-                treatmentsImage ? [treatmentsImage] : [],
-                "inset(10% 8% 10% 8%)",
-                "inset(-6% -6% -6% -6%)",
-              );
-              parallax(treatmentsImage, treatmentsImage, "atmosphere");
-            } else {
-              // טופס: הפאנל עולה, השדות מצטרפים בזה אחר זה בהתאם לגלילה.
-              reveal(q("[data-contact-form-panel]"), {
-                from: { opacity: 0, y: 20 },
-                to: { opacity: 1, y: 0, duration: slow },
-                stagger: 0,
-              });
-              reveal(q("[data-contact-form-field], [data-contact-form-submit]"), {
-                from: { opacity: 0, y: 8 },
-                to: { opacity: 1, y: 0, duration: base },
-                stagger: 0.05,
-              });
-            }
-          });
+          context.add(() => setupSections());
           ScrollTrigger.refresh(); // ה-layout השתנה כשה-boundary נטען
         };
 

@@ -44,7 +44,7 @@ const FAKE_TREATMENTS = vi.hoisted(() =>
 vi.mock("@/lib/db/treatments", () => ({ getTreatments: async () => FAKE_TREATMENTS }));
 
 import { Hero } from "@/components/landing/Hero";
-import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
+import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { LandingMotion } from "@/components/landing/LandingMotion";
 import { AboutSection } from "@/components/landing/AboutSection";
@@ -56,14 +56,13 @@ import { HERO_CONTENT } from "@/lib/landing/hero-content";
 import { haltLandingMotion, LANDING_MOTION_HALT_ATTR } from "@/lib/motion/landing-motion";
 
 async function renderFullPage() {
-  const treatments = await TreatmentsSection();
   const contactForm = await ContactFormSectionContainer();
   return render(
     <>
       <main dir="rtl" lang="he" className="flex min-h-screen w-full flex-col bg-ink text-champagne">
         <LandingMotion />
         <Hero />
-        {treatments}
+        <TreatmentMenuSection />
         <AboutSection />
         {contactForm}
         <ContactInfoSection />
@@ -91,7 +90,9 @@ describe("Full landing page after 2.20", () => {
 
   it("logo alt carries MAJIDA, the CTA links to an existing #booking target", async () => {
     const { container } = await renderFullPage();
-    const logo = container.querySelector('[data-hero-media] [data-slot="logo"] img');
+    const logoWrapper = container.querySelector('[data-hero-media] [data-slot="logo"]');
+    expect(logoWrapper).not.toBeNull();
+    const logo = logoWrapper?.querySelector("img");
     expect(logo?.getAttribute("alt")).toMatch(/MAJIDA/);
     expect(screen.getByRole("link", { name: HERO_CONTENT.ctaLabel })).toHaveAttribute("href", "#booking");
     expect(container.querySelectorAll("#booking")).toHaveLength(1);

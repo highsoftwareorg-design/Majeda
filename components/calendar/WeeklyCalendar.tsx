@@ -3,7 +3,8 @@
 /**
  * WeeklyCalendar — יומן שבועי ויומי אינטראקטיבי (משימה 5.3 + 5.4 + 5.5, FR-AP-01).
  *
- * תצוגת שבוע עם ציר זמן אנכי (08:00–21:00), שבעה עמודות ימים (ראשון–שבת),
+ * תצוגת שבוע עם ציר זמן אנכי (ברירת מחדל 08:00–21:00, מתרחב אוטומטית לפי התורים
+ * המוצגים — משימה 24.11), שבעה עמודות ימים (ראשון–שבת),
  * סינון לפי מטפל/ת וחדר, וכל תור צבוע בצבע הטיפול שלו (מ-5.2).
  * תצוגת יום: עמודה יחידה לתאריך הנבחר, עם ניווט קדימה/אחורה.
  * גרירה (DnD): HTML5 Drag & Drop (native API בלבד, ללא ספריות חיצוניות).
@@ -25,6 +26,19 @@ import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { HardDeleteAppointmentDialog } from "@/components/calendar/HardDeleteAppointmentDialog";
+import { AppointmentMessageStatus } from "@/components/calendar/AppointmentMessageStatus";
+import { getVisibleHourRange, getZonedDayMinutes } from "@/lib/calendar/visible-hours";
+import {
+  buildSaveToastText,
+  isAppointmentMessageSummary,
+  isSettlingState,
+} from "@/components/calendar/appointment-message-feedback";
+import type { AppointmentMessageSummary } from "@/lib/messages/appointment-message-status";
+import {
+  isAppointmentInPast,
+  PAST_APPOINTMENT_GRACE_MS,
+  PAST_APPOINTMENT_MESSAGE,
+} from "@/lib/appointments/past-check";
 
 // ---------------------------------------------------------------------------
 // טיפוסים
@@ -106,7 +120,7 @@ type DayLayout = "grid" | "agenda";
 interface DragOverSlot {
   /** 0–6 לשבוע, -1 לתצוגת יום */
   dayIdx: number;
-  /** 0 = 08:00, 1 = 08:30, … */
+  /** 0 = calStart (תחילת טווח השעות הנראה), 1 = +30 דקות, … */
   slotIdx: number;
 }
 
@@ -253,9 +267,10 @@ function isSameDay(a: Date, b: Date): boolean {
 /**
  * מחשב מיקום ביומן עבור תור.
  * מחזיר top ו-height בפיקסלים, או null אם התור מחוץ לטווח הנראה.
+ * השעות נמדדות בשעון ישראל (ולא לפי אזור המכונה) — ראו lib/calendar/visible-hours.ts.
  *
- * @param calStartHour שעת פתיחה (נגזרת מ-ClinicSettings, ברירת מחדל CAL_START_HOUR)
- * @param calEndHour   שעת סגירה (נגזרת מ-ClinicSettings, ברירת מחדל CAL_END_HOUR)
+ * @param calStartHour שעת פתיחה (נגזרת מטווח השעות הנראה, ברירת מחדל CAL_START_HOUR)
+ * @param calEndHour   שעת סגירה (נגזרת מטווח השעות הנראה, ברירת מחדל CAL_END_HOUR)
  */
 function calcPosition(
   startIso: string,
@@ -263,11 +278,11 @@ function calcPosition(
   calStartHour: number,
   calEndHour: number
 ): { top: number; height: number } | null {
-  const start = new Date(startIso);
-  const end = new Date(endIso);
+  const span = getZonedDayMinutes(startIso, endIso);
+  if (!span) return null;
 
-  const startMins = start.getHours() * 60 + start.getMinutes();
-  const endMins = end.getHours() * 60 + end.getMinutes();
+  const startMins = span.startMins;
+  const endMins = span.endMins;
   const calStartMins = calStartHour * 60;
   const calEndMins = calEndHour * 60;
 
@@ -669,11 +684,19 @@ function DropZoneLayer({
 // תת-קומפוננטה: דיאלוג יצירת תור חדש (משימה 5.9, FR-AP-02)
 // ---------------------------------------------------------------------------
 
+/** פרטי תור שנשמר — לטוסט אחרי השמירה (ללא טלפון ושם משפחה). */
+interface SavedAppointmentInfo {
+  appointmentId: string;
+  firstName: string;
+  hasPhone: boolean;
+}
+
 interface NewAptDialogProps {
   treatments: TreatmentOption[];
   defaultDate: string; // YYYY-MM-DD
   onClose: () => void;
-  onSuccess: () => void;
+  /** `saved` = null אם לא ניתן לקרוא את מזהה התור מהתשובה (השמירה עצמה הצליחה). */
+  onSuccess: (saved: SavedAppointmentInfo | null) => void;
 }
 
 /**
@@ -687,6 +710,14 @@ function addMinutesToTime(time: string, minutes: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(
     total % 60
   ).padStart(2, "0")}`;
+}
+
+/** תאריך היום לפי שעון מקומי בפורמט YYYY-MM-DD (לערך המינימלי של שדה התאריך). */
+function todayLocalIso(now: Date): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 function NewAppointmentDialog({
@@ -711,6 +742,15 @@ function NewAppointmentDialog({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // בדיקת עבר בצד הלקוח (משימה 24.3) — אותו עזר כמו בשרת, מחושב מהשדות הנוכחיים.
+  const startDateTime =
+    date && startTime ? new Date(`${date}T${startTime}:00`) : null;
+  const isPastStart =
+    startDateTime !== null &&
+    !isNaN(startDateTime.getTime()) &&
+    isAppointmentInPast(startDateTime, new Date(), PAST_APPOINTMENT_GRACE_MS);
+  const pastError = isPastStart ? PAST_APPOINTMENT_MESSAGE : null;
 
   // חיפוש לקוח/ה עם השהייה 300ms (debounce)
   useEffect(() => {
@@ -779,6 +819,18 @@ function NewAppointmentDialog({
       return;
     }
 
+    // בדיקת עבר טרייה ברגע השמירה (הרינדור עלול להיות ישן אם הדיאלוג פתוח זמן רב)
+    if (
+      isAppointmentInPast(
+        new Date(startISO),
+        new Date(),
+        PAST_APPOINTMENT_GRACE_MS
+      )
+    ) {
+      setFormError(PAST_APPOINTMENT_MESSAGE);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/appointments", {
@@ -800,7 +852,25 @@ function NewAppointmentDialog({
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
 
-      onSuccess();
+      // קריאת מזהה התור לטוסט בלבד — כשל בקריאה לא מבטל את השמירה שכבר הצליחה.
+      let appointmentId: string | null = null;
+      try {
+        const data = (await res.json()) as { appointment?: { id?: unknown } };
+        appointmentId =
+          typeof data.appointment?.id === "string" ? data.appointment.id : null;
+      } catch {
+        appointmentId = null;
+      }
+
+      onSuccess(
+        appointmentId
+          ? {
+              appointmentId,
+              firstName: selectedClient.firstName,
+              hasPhone: Boolean(selectedClient.phone?.trim()),
+            }
+          : null
+      );
       onClose();
     } catch (err) {
       setFormError(
@@ -1052,6 +1122,9 @@ function NewAppointmentDialog({
                 id="new-apt-date"
                 type="date"
                 value={date}
+                min={todayLocalIso(new Date())}
+                aria-invalid={pastError ? true : undefined}
+                aria-describedby={pastError ? "new-apt-past-error" : undefined}
                 onChange={(e) => setDate(e.target.value)}
                 className={cn(
                   "w-full h-9 rounded-md border border-input px-3 text-sm",
@@ -1076,6 +1149,8 @@ function NewAppointmentDialog({
                   id="new-apt-start"
                   type="time"
                   value={startTime}
+                  aria-invalid={pastError ? true : undefined}
+                  aria-describedby={pastError ? "new-apt-past-error" : undefined}
                   onChange={(e) => {
                     setStartTime(e.target.value);
                     applyAutoEnd(e.target.value, treatmentId);
@@ -1113,6 +1188,17 @@ function NewAppointmentDialog({
               </div>
             </div>
 
+            {/* שגיאת עבר (מקומית, לפני שליחה) */}
+            {pastError && (
+              <p
+                id="new-apt-past-error"
+                className="text-xs text-error -mt-2"
+                role="alert"
+              >
+                {pastError}
+              </p>
+            )}
+
             {/* הערות */}
             <div>
               <label
@@ -1135,7 +1221,7 @@ function NewAppointmentDialog({
             </div>
 
             {/* הודעת שגיאה */}
-            {formError && (
+            {formError && !pastError && (
               <p className="text-xs text-error" role="alert">
                 {formError}
               </p>
@@ -1145,7 +1231,7 @@ function NewAppointmentDialog({
             <div className="flex gap-2 justify-start mt-1">
               <Button
                 size="sm"
-                disabled={submitting}
+                disabled={submitting || pastError !== null}
                 onClick={() => void handleSubmit()}
                 className="min-w-[88px]"
               >
@@ -1171,6 +1257,108 @@ function NewAppointmentDialog({
 // קומפוננטה ראשית
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// תת-קומפוננטה: טוסט אחרי שמירת תור (משימה 24.9, §24)
+// ---------------------------------------------------------------------------
+
+/** מספר הניסיונות המרבי ל-poll של סטטוס האישור אחרי שמירה. */
+const SAVE_TOAST_POLL_ATTEMPTS = 3;
+/** השהייה בין ניסיונות ה-poll (מילישניות). */
+const SAVE_TOAST_POLL_INTERVAL_MS = 1500;
+
+interface AppointmentSaveToastProps {
+  appointmentId: string;
+  firstName: string;
+  hasPhone: boolean;
+  onDismiss: () => void;
+}
+
+/**
+ * מציג "תור נשמר" מיד, ומעדכן את הנוסח לאחר עד 3 ניסיונות poll לסטטוס האישור.
+ * השמירה עצמה כבר הושלמה; כשל ב-poll אינו מוצג כשגיאה. טיימרים/בקשות מבוטלים ב-unmount.
+ */
+function AppointmentSaveToast({
+  appointmentId,
+  firstName,
+  hasPhone,
+  onDismiss,
+}: AppointmentSaveToastProps) {
+  const [text, setText] = useState("תור נשמר.");
+
+  useEffect(() => {
+    let cancelled = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+
+    const settle = (summary: AppointmentMessageSummary | null) => {
+      if (cancelled) return;
+      setText(
+        buildSaveToastText({ summary, firstName, hasPhone, now: new Date() })
+      );
+    };
+
+    const runAttempt = async () => {
+      attempt += 1;
+      controller = new AbortController();
+      let result: AppointmentMessageSummary | null = null;
+      try {
+        const res = await fetch(`/api/appointments/${appointmentId}/messages`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data: unknown = await res.json();
+          if (isAppointmentMessageSummary(data)) result = data;
+        }
+      } catch {
+        result = null;
+      }
+      if (cancelled) return;
+
+      const settled =
+        result !== null && !isSettlingState(result.confirmation.state);
+      if (settled || attempt >= SAVE_TOAST_POLL_ATTEMPTS) {
+        settle(result);
+        return;
+      }
+      timer = setTimeout(() => void runAttempt(), SAVE_TOAST_POLL_INTERVAL_MS);
+    };
+
+    timer = setTimeout(() => void runAttempt(), SAVE_TOAST_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [appointmentId, firstName, hasPhone]);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      dir="rtl"
+      className={cn(
+        "fixed bottom-4 inset-x-4 z-[60] mx-auto max-w-md",
+        "flex items-start gap-3 rounded-md bg-charcoal px-4 py-3 text-sm text-white shadow-lg"
+      )}
+    >
+      <span className="flex-1 min-w-0 leading-relaxed">{text}</span>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className={cn(
+          "min-h-[44px] min-w-[44px] -my-2 rounded px-2 text-xs text-white/80 underline underline-offset-2",
+          "hover:text-white focus:outline-none focus:ring-2 focus:ring-white/80"
+        )}
+        aria-label="סגור הודעה על שמירת התור"
+      >
+        סגור
+      </button>
+    </div>
+  );
+}
+
 export function WeeklyCalendar({
   initialAppointments,
   initialWeekStart,
@@ -1178,11 +1366,6 @@ export function WeeklyCalendar({
   closeHour,
   treatments = [],
 }: WeeklyCalendarProps) {
-  // ---- שעות פעילות מ-ClinicSettings (עם ברירות מחדל) ----
-  const calStart = openHour ?? CAL_START_HOUR;
-  const calEnd = closeHour ?? CAL_END_HOUR;
-  const totalGridHeight = (calEnd - calStart) * HOUR_HEIGHT_PX;
-  const totalSlots = (calEnd - calStart) * 2;
   // ---- מצב ----
   const [weekStart, setWeekStart] = useState<Date>(
     () => getWeekStart(new Date(initialWeekStart))
@@ -1239,6 +1422,8 @@ export function WeeklyCalendar({
 
   // ---- מצב דיאלוג תור חדש (משימה 5.9, FR-AP-02) ----
   const [showNewApt, setShowNewApt] = useState(false);
+  // טוסט אחרי שמירת תור חדש (משימה 24.9) — מחוץ לדיאלוג כדי לשרוד את סגירתו
+  const [saveToast, setSaveToast] = useState<SavedAppointmentInfo | null>(null);
 
   // ---- מצב דיאלוג מחיקה לצמיתות של תור (משימה 12.4) ----
   const [deleteApt, setDeleteApt] = useState<SerializedAppointment | null>(null);
@@ -1690,6 +1875,29 @@ export function WeeklyCalendar({
   }, [filtered, selectedDay]);
 
   /**
+   * טווח השעות הנראה ביומן (משימה 24.11): מתרחב אוטומטית כדי שתורי התצוגה הנוכחית
+   * (שבוע/יום) יהיו נראים. בתצוגת חודש — אין גריד שעות, לכן הטווח הבסיסי בלבד.
+   * ברירות המחדל (openHour/closeHour) נשארות הבסיס ולא מצטמצמות.
+   */
+  const displayedAppointments = useMemo<SerializedAppointment[]>(() => {
+    if (viewMode === "week") return byDay.flat();
+    if (viewMode === "day") return dayAppointments;
+    return [];
+  }, [viewMode, byDay, dayAppointments]);
+
+  const { startHour: calStart, endHour: calEnd } = useMemo(
+    () =>
+      getVisibleHourRange(
+        displayedAppointments,
+        openHour ?? CAL_START_HOUR,
+        closeHour ?? CAL_END_HOUR
+      ),
+    [displayedAppointments, openHour, closeHour]
+  );
+  const totalGridHeight = (calEnd - calStart) * HOUR_HEIGHT_PX;
+  const totalSlots = (calEnd - calStart) * 2;
+
+  /**
    * מספר תורים לכל יום (מפתח YYYY-MM-DD מקומי) — לתצוגת חודש (משימה 11.11).
    * נגזר מ-filtered, כך שהפילטרים של מטפל/ת וחדר חלים גם על ספירת החודש.
    */
@@ -1717,7 +1925,7 @@ export function WeeklyCalendar({
     return cells;
   }, [monthStart]);
 
-  /** תוויות שעה: 09:00, 10:00, ... 19:00 — נגזרות מ-calStart/calEnd */
+  /** תוויות שעה: מ-calStart עד calEnd (למשל 08:00, 09:00, ...) — נגזרות מטווח השעות הנראה */
   const hourLabels = useMemo(() => {
     return Array.from(
       { length: calEnd - calStart + 1 },
@@ -2746,6 +2954,14 @@ export function WeeklyCalendar({
                 ` — ${rescheduleApt.treatment.name}`}
             </p>
 
+            {/* סטטוס הודעות התור (משימה 24.8) — נטען רק בעת פתיחת הדיאלוג לתור הזה */}
+            <div className="mb-4">
+              <AppointmentMessageStatus
+                key={rescheduleApt.id}
+                appointmentId={rescheduleApt.id}
+              />
+            </div>
+
             <div className="flex flex-col gap-3">
               {/* תאריך */}
               <div>
@@ -2898,9 +3114,23 @@ export function WeeklyCalendar({
           treatments={treatments}
           defaultDate={defaultAptDate}
           onClose={() => setShowNewApt(false)}
-          onSuccess={() =>
-            void (viewMode === "month" ? fetchMonth(monthStart) : fetchWeek(weekStart))
-          }
+          onSuccess={(saved) => {
+            void (viewMode === "month" ? fetchMonth(monthStart) : fetchWeek(weekStart));
+            if (saved) setSaveToast(saved);
+          }}
+        />
+      )}
+
+      {/* ================================================================
+          טוסט אחרי שמירת תור (משימה 24.9) — poll לסטטוס האישור, לא חוסם את השמירה
+          ================================================================ */}
+      {saveToast && (
+        <AppointmentSaveToast
+          key={saveToast.appointmentId}
+          appointmentId={saveToast.appointmentId}
+          firstName={saveToast.firstName}
+          hasPhone={saveToast.hasPhone}
+          onDismiss={() => setSaveToast(null)}
         />
       )}
     </div>

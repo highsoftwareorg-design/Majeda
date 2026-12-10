@@ -851,7 +851,7 @@ describe("17.8 — scheduler במצב mock", () => {
 
     expect(mockMessageFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ status: { notIn: ["FAILED", "MOCK"] } }),
+        where: expect.objectContaining({ status: { notIn: ["FAILED", "MOCK", "CANCELED", "RESTORED"] } }),
       }),
     );
     expect(mockMessageCreate).toHaveBeenCalledOnce();

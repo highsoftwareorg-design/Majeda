@@ -41,16 +41,29 @@ afterEach(() => {
 
 describe("LandingMotion — focus before reveal (task 2.16, fix 3)", () => {
   it("writes opacity:1 + transition:none, flushes, then clears — never handing off to a CSS transition", () => {
+    // 22.23: המנוע מגדיר מצב התחלה בעת ה-mount (לפני שהבדיקה מוסיפה override לכפתור),
+    // לכן הכפתור מסומן מתחת לקו הגלילה כבר בהתקנה (רק למשך ה-render).
+    const realRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.matches?.("[data-contact-form-submit]")) {
+        return { top: 5000, bottom: 5040, left: 0, right: 100, width: 100, height: 40, x: 0, y: 5000, toJSON: () => ({}) } as DOMRect;
+      }
+      return realRect.call(this);
+    };
     const { container, unmount } = render(
       <main dir="rtl" lang="he">
         <LandingMotion />
-        <form data-contact-form="">
-          <button type="submit" data-contact-form-submit="" className="transition-all">
-            שליחה
-          </button>
-        </form>
+        {/* 22.23: היעד חייב להיות בתוך סקשן חשיפה כדי שהמנוע יטפל בו; data-reveal="text" = קבוצה פשוטה לבדיקה */}
+        <section data-reveal-section="">
+          <form data-contact-form="">
+            <button type="submit" data-contact-form-submit="" data-reveal="text" className="transition-all">
+              שליחה
+            </button>
+          </form>
+        </section>
       </main>,
     );
+    Element.prototype.getBoundingClientRect = realRect;
     const button = container.querySelector<HTMLButtonElement>("[data-contact-form-submit]")!;
 
     const log: LogEntry[] = [];

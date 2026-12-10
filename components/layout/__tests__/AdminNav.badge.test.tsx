@@ -59,13 +59,13 @@ describe("AdminNav — באדג' משימות פתוחות (11.9)", () => {
     expect(screen.queryByText(/משימות פתוחות/)).not.toBeInTheDocument();
   });
 
-  it("ללא prop (ברירת מחדל) → אין באדג', ועדיין 7 פריטים בדסקטופ", () => {
+  it("ללא prop (ברירת מחדל) → אין באדג', ועדיין 8 פריטים בדסקטופ", () => {
     render(<AdminNav />);
     expect(screen.queryByText(/משימות פתוחות/)).not.toBeInTheDocument();
-    // רשימת הדסקטופ מרונדרת תמיד — 7 פריטים.
+    // רשימת הדסקטופ מרונדרת תמיד — 8 פריטים.
     const lists = screen.getAllByRole("list");
     const desktop = lists[0];
-    expect(within(desktop).getAllByRole("link")).toHaveLength(7);
+    expect(within(desktop).getAllByRole("link")).toHaveLength(8);
   });
 
   it("count>99 → מוצג '99+' והטקסט הנגיש נושא את המספר המלא", () => {

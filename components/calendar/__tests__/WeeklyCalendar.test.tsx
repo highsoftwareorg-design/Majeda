@@ -641,10 +641,12 @@ describe("WeeklyCalendar — task 5.5: DnD & reschedule dialog", () => {
     });
 
     // בודקים שנקרא PATCH עם הנתיב הנכון
+    // סינון לפי method: הדיאלוג טוען גם GET לסטטוס הודעות התור (משימה 24.8)
     const patchCall = patchMock.mock.calls.find(
       (call: unknown[]) =>
         typeof call[0] === "string" &&
-        (call[0] as string).includes("/api/appointments/patch-apt")
+        (call[0] as string).includes("/api/appointments/patch-apt") &&
+        (call[1] as RequestInit | undefined)?.method === "PATCH"
     );
     expect(patchCall).toBeDefined();
 

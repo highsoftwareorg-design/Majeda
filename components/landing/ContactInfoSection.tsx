@@ -7,6 +7,7 @@
 
 import type { SVGProps } from "react";
 import { MapPin, Phone } from "lucide-react";
+import { LEGAL_ADDRESS } from "@/lib/legal/facts";
 
 /**
  * אייקון רשת חברתית (Instagram) כ-SVG מוטבע,
@@ -52,16 +53,14 @@ export function ContactInfoSection() {
     <section
       id="contact-info"
       data-contact
+      data-reveal-section
       data-band="dark"
       data-band-tone="ink-raised"
       className="w-full border-t border-hairline-dark bg-ink-raised px-gutter py-section"
       aria-labelledby="contact-info-heading"
     >
       <div className="mx-auto flex w-full max-w-landing flex-col gap-stack">
-        <header data-section-heading className="flex flex-col items-start gap-6">
-          <p className="font-body text-xs font-semibold uppercase tracking-widest text-gold">
-            05 / בואו לבקר
-          </p>
+        <header data-section-heading data-reveal="heading" className="flex flex-col items-start gap-6">
           <h2
             id="contact-info-heading"
             className="measure-heading font-heading text-h2 font-medium text-gold-pale"
@@ -97,7 +96,7 @@ export function ContactInfoSection() {
               <MapPin aria-hidden="true" className="size-5 shrink-0 text-gold" />
               כתובת
             </h3>
-            <p className="text-body text-champagne-muted">אלופאא 2, אום אל-פחם</p>
+            <p data-reveal="text" className="text-body text-champagne-muted">{LEGAL_ADDRESS}</p>
             <a
               href="https://waze.com/ul/hsvbcpfw2h"
               target="_blank"

@@ -15,6 +15,11 @@ import {
   checkAppointmentConflict,
 } from "@/lib/db/appointments";
 import { sendAppointmentConfirmation } from "@/lib/whatsapp/notifications";
+import {
+  isAppointmentInPast,
+  PAST_APPOINTMENT_GRACE_MS,
+  PAST_APPOINTMENT_MESSAGE,
+} from "@/lib/appointments/past-check";
 
 /**
  * GET /api/appointments?start=YYYY-MM-DD&end=YYYY-MM-DD
@@ -152,6 +157,14 @@ export async function POST(request: Request) {
   if (startTime >= endTime) {
     return NextResponse.json(
       { error: "שעת ההתחלה חייבת להיות לפני שעת הסיום" },
+      { status: 400 }
+    );
+  }
+
+  // חסימת תור בעבר (משימה 24.3): לא ניתן לקבוע תור שכבר התחיל/עבר. לא נבדק ב-PUT/גרירה/סטטוס.
+  if (isAppointmentInPast(startTime, new Date(), PAST_APPOINTMENT_GRACE_MS)) {
+    return NextResponse.json(
+      { error: PAST_APPOINTMENT_MESSAGE },
       { status: 400 }
     );
   }

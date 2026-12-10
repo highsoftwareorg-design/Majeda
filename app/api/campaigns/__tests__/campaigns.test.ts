@@ -23,6 +23,7 @@ const {
   mockCampaignFindMany,
   mockCampaignFindUnique,
   mockCampaignUpdate,
+  mockCampaignUpdateMany,
   mockSegmentFindUnique,
   mockWhatsAppTemplateFindUnique,
 } = vi.hoisted(() => ({
@@ -30,6 +31,7 @@ const {
   mockCampaignFindMany: vi.fn(),
   mockCampaignFindUnique: vi.fn(),
   mockCampaignUpdate: vi.fn(),
+  mockCampaignUpdateMany: vi.fn(),
   mockSegmentFindUnique: vi.fn(),
   mockWhatsAppTemplateFindUnique: vi.fn(),
 }));
@@ -54,6 +56,7 @@ vi.mock("@/lib/db/prisma", () => ({
       findMany: mockCampaignFindMany,
       findUnique: mockCampaignFindUnique,
       update: mockCampaignUpdate,
+      updateMany: mockCampaignUpdateMany,
     },
     segment: {
       findUnique: mockSegmentFindUnique,
@@ -194,17 +197,18 @@ describe("DELETE /api/campaigns/:id — ביטול קמפיין (soft cancel)", 
   beforeEach(() => {
     vi.clearAllMocks();
     mockCampaignFindUnique.mockResolvedValue({ id: "camp-1", status: "DRAFT" });
-    mockCampaignUpdate.mockResolvedValue({ id: "camp-1", status: "CANCELLED" });
+    mockCampaignUpdateMany.mockResolvedValue({ count: 1 });
   });
 
-  it("DELETE על קמפיין DRAFT → prisma.campaign.update נקרא עם status='CANCELLED'", async () => {
+  it("DELETE על קמפיין DRAFT → prisma.campaign.updateMany נקרא עם תנאי סטטוס ו-status='CANCELLED'", async () => {
     const req = new Request("http://localhost/api/campaigns/camp-1", {
       method: "DELETE",
     });
     await DELETE(req, makeDeleteParams("camp-1"));
 
-    expect(mockCampaignUpdate).toHaveBeenCalledOnce();
-    const callArg = mockCampaignUpdate.mock.calls[0][0];
+    expect(mockCampaignUpdateMany).toHaveBeenCalledOnce();
+    const callArg = mockCampaignUpdateMany.mock.calls[0][0];
+    expect(callArg.where).toEqual({ id: "camp-1", status: { in: ["DRAFT", "SCHEDULED"] } });
     expect(callArg.data).toEqual({ status: "CANCELLED" });
   });
 
@@ -225,14 +229,15 @@ describe("DELETE /api/campaigns/:id — ביטול קמפיין (soft cancel)", 
     const req = new Request("http://localhost/api/campaigns/no-such-id", {
       method: "DELETE",
     });
+    mockCampaignUpdateMany.mockResolvedValue({ count: 0 });
     const res = await DELETE(req, makeDeleteParams("no-such-id"));
 
     expect(res.status).toBe(404);
-    expect(mockCampaignUpdate).not.toHaveBeenCalled();
   });
 
-  it("DELETE על קמפיין CANCELLED — אידמפוטנטי → 200 וללא קריאה ל-update", async () => {
+  it("DELETE על קמפיין CANCELLED — אידמפוטנטי → 200 ללא עדכון נוסף", async () => {
     mockCampaignFindUnique.mockResolvedValue({ id: "camp-1", status: "CANCELLED" });
+    mockCampaignUpdateMany.mockResolvedValue({ count: 0 });
 
     const req = new Request("http://localhost/api/campaigns/camp-1", {
       method: "DELETE",
@@ -242,6 +247,6 @@ describe("DELETE /api/campaigns/:id — ביטול קמפיין (soft cancel)", 
 
     expect(res.status).toBe(200);
     expect(body.status).toBe("CANCELLED");
-    expect(mockCampaignUpdate).not.toHaveBeenCalled();
+    expect(mockCampaignUpdateMany).toHaveBeenCalledOnce();
   });
 });

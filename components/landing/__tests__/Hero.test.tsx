@@ -66,10 +66,20 @@ describe("Hero (tasks 2.12, 2.20)", () => {
     expect(img.getAttribute("src")).toContain("majida_logo_transparent.svg");
   });
 
-  it("keeps the deliberate logo scale fix (scale-[1.4]) inside the arch", () => {
+  it("renders the logo inside [data-hero-media] (no frame/arch wrapper, no scale hack)", () => {
     const { container } = renderInRtl();
-    const logo = container.querySelector('[data-hero-media] [data-slot="logo"]');
-    expect(logo?.className).toContain("scale-[1.4]");
+    const media = container.querySelector("[data-hero-media]");
+    expect(media).not.toBeNull();
+    const logo = media?.querySelector('[data-slot="logo"]');
+    expect(logo).not.toBeNull();
+    expect(logo?.className ?? "").not.toContain("scale-[1.4]");
+  });
+
+  it("negative: no tags row, no '00 /' eyebrow text and no frame-arch class (task 22.1)", () => {
+    const { container } = renderInRtl();
+    expect(container.querySelector("[data-hero-tags]")).toBeNull();
+    expect(container.querySelector(".frame-arch")).toBeNull();
+    expect(container.textContent ?? "").not.toContain("00 /");
   });
 
   it("hides the decorative gilded rule from assistive tech", () => {

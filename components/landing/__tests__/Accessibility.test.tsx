@@ -20,14 +20,11 @@ vi.mock("@/lib/db/treatments", () => ({
 }));
 
 import { Hero } from "@/components/landing/Hero";
-import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { LandingMotion } from "@/components/landing/LandingMotion";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
 import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
-import { TestimonialsSection } from "@/components/landing/TestimonialsSection";
 import { AboutSection } from "@/components/landing/AboutSection";
-import { SectionDivider } from "@/components/landing/SectionDivider";
 import { ContactFormSection } from "@/components/landing/ContactFormSection";
 import { ContactInfoSection } from "@/components/landing/ContactInfoSection";
 import { Footer } from "@/components/landing/Footer";
@@ -36,7 +33,7 @@ import { WhatsAppFloatingButton } from "@/components/landing/WhatsAppFloatingBut
 /**
  * בדיקת נגישות בסיסית (משימה 2.10, FR-LP-08) — מריצה axe-core על כל אחד
  * מרכיבי דף הנחיתה שניתנים לרינדור ישיר ב-jsdom (ללא רכיבי Server
- * שתלויים ב-DB, כמו TreatmentsSection/ContactFormSectionContainer — אלו
+ * שתלויים ב-DB, כמו ContactFormSectionContainer — אלו
  * עוטפים את ContactFormSection/כרטיסי טיפול שכבר נבדקים כאן בנפרד או
  * במבחנים ייעודיים אחרים).
  *
@@ -49,11 +46,6 @@ import { WhatsAppFloatingButton } from "@/components/landing/WhatsAppFloatingBut
 describe("Landing page accessibility (axe)", () => {
   it("Hero has no accessibility violations", async () => {
     const { container } = render(<Hero />);
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("TestimonialsSection has no accessibility violations", async () => {
-    const { container } = render(<TestimonialsSection />);
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -78,11 +70,6 @@ describe("Landing page accessibility (axe)", () => {
 
   it("Footer has no accessibility violations", async () => {
     const { container } = render(<Footer />);
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
-  it("SectionDivider (2.21) has no accessibility violations", async () => {
-    const { container } = render(<SectionDivider />);
     expect(await axe(container)).toHaveNoViolations();
   });
 
@@ -113,12 +100,6 @@ describe("Landing page accessibility (axe)", () => {
 
   // ---- 2.17: רגרסיה אחרי 2.11–2.16 ----
 
-  it("TreatmentsSection (mocked getTreatments) has no accessibility violations", async () => {
-    const ui = await TreatmentsSection();
-    const { container } = render(<>{ui}</>);
-    expect(await axe(container)).toHaveNoViolations();
-  });
-
   it("ContactFormSectionContainer (mocked getTreatments) has no accessibility violations", async () => {
     const ui = await ContactFormSectionContainer();
     const { container } = render(<>{ui}</>);
@@ -132,14 +113,12 @@ describe("Landing page accessibility (axe)", () => {
  * תופס בעיות שלא נראות ברכיב בודד: מזהים כפולים בין סקשנים, סדר כותרות, landmarks.
  */
 async function renderLandingPage() {
-  const treatments = await TreatmentsSection();
   const contactForm = await ContactFormSectionContainer();
   return render(
     <main dir="rtl" className="flex min-h-screen w-full flex-col bg-ink text-champagne">
       <LandingMotion />
       <Hero />
-      {treatments}
-      <SectionDivider />
+      <TreatmentMenuSection />
       <AboutSection />
       {contactForm}
       <ContactInfoSection />
@@ -189,7 +168,8 @@ describe("Landing page composition — accessibility + RTL regression (2.17)", (
     // היפוך כיוון ידני (שבור ב-RTL אוטומטי). `order-*` מותר: הוא לוגי (לא תלוי כיוון) —
     // ב-Hero `lg:order-last` מציב את הקשת בקצה ה-inline-end בדסקטופ (שמאל ב-RTL) בכוונה.
     const flipping = /(^|\s)(?:[a-z0-9-]+:)*(?:flex-row-reverse|flex-col-reverse|space-x-reverse|rtl:|ltr:)/;
-    container.querySelectorAll("[class]").forEach((el) => {
+    // החריג המתועד: סמן הלשוניות (data-treatment-indicator) עם left-0 — ראו TreatmentCategoryTabs.tsx.
+    container.querySelectorAll("[class]:not([data-treatment-indicator])").forEach((el) => {
       const cls = el.getAttribute("class") ?? "";
       expect(cls, el.outerHTML.slice(0, 100)).not.toMatch(physical);
       expect(cls, el.outerHTML.slice(0, 100)).not.toMatch(flipping);

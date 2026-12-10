@@ -56,8 +56,8 @@ function walk(dir: string): string[] {
 }
 
 describe("public/images/stock + CREDITS.md (task 2.19)", () => {
-  it("has 5–8 self-hosted images", () => {
-    expect(imageFiles.length).toBeGreaterThanOrEqual(5);
+  it("has 4–8 self-hosted images (22.8b: removed about/texture-cream files)", () => {
+    expect(imageFiles.length).toBeGreaterThanOrEqual(4);
     expect(imageFiles.length).toBeLessThanOrEqual(8);
   });
 

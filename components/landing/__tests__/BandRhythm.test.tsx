@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,9 +26,7 @@ vi.mock("@/lib/db/treatments", () => ({
 }));
 
 import { Hero } from "@/components/landing/Hero";
-import { TreatmentsSection } from "@/components/landing/TreatmentsSection";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
-import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { ContactFormSectionContainer } from "@/components/landing/ContactFormSectionContainer";
 import { ContactInfoSection } from "@/components/landing/ContactInfoSection";
@@ -45,7 +43,6 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const PAGE_ORDER = [
   "Hero",
   "TreatmentMenuSection",
-  "SectionDivider",
   "AboutSection",
   "ContactFormSectionContainer",
   "ContactInfoSection",
@@ -60,7 +57,6 @@ async function renderLandingPage() {
       <LandingMotion />
       <Hero />
       <TreatmentMenuSection />
-      <SectionDivider />
       <AboutSection />
       {contactForm}
       <ContactInfoSection />
@@ -96,11 +92,10 @@ describe("2.21 — light/dark band rhythm", () => {
     const bands = Array.from(container.querySelectorAll("main > [data-band]"));
     const tones = bands.map((b) => b.getAttribute("data-band-tone"));
     // סקשן ההמלצות מוסתר מהדף (לבקשת הבעלים, עד להמלצות אמיתיות ומאושרות). ללא ההמלצות,
-    // הרצועות הבהירות הן טיפולים (champagne) ואודות (porcelain) בלבד — המפריד (image) מפריד ביניהן.
+    // הרצועות הבהירות הן טיפולים (champagne) ואודות (porcelain) בלבד — שני טונים בהירים שונים צמודים.
     expect(tones).toEqual([
       "ink", // Hero
       "champagne", // טיפולים
-      "image", // מפריד
       "porcelain", // אודות
       "ink", // טופס
       "ink-raised", // פרטי קשר
@@ -139,47 +134,37 @@ describe("2.21 — light/dark band rhythm", () => {
 });
 
 describe("2.21 — integrity: no stock imagery and no team list in AboutSection (20.8/20.9)", () => {
-  const STOCK = /images\/stock|%2Fimages%2Fstock/i;
-
-  it("AboutSection has no team list; its single image is the atmosphere image (the only stock path)", () => {
+  it("AboutSection has no team list; its only image is the product stock photo (no people)", () => {
     const { container } = render(<AboutSection />);
     // אין רשימת צוות כלל (משימה 20.8).
     expect(container.querySelector("[data-about-team]")).toBeNull();
     expect(container.querySelector("[data-about-member]")).toBeNull();
     expect(container.querySelector("[data-about-portrait]")).toBeNull();
-    // תמונה אחת בלבד — תמונת האווירה — והיא הנתיב היחיד מסוג stock בסקשן.
-    const imgs = container.querySelectorAll("img, picture, source");
-    expect(imgs).toHaveLength(1);
-    expect(imgs[0].getAttribute("src")).toMatch(STOCK);
-    const aboutImage = container.querySelector('[data-landing-image="about"]')!;
-    expect(aboutImage).not.toBeNull();
-    expect(aboutImage.contains(imgs[0])).toBe(true);
+    // תמונה אחת בלבד — מוצר (productSerumDropper), לא אנשים.
+    expect(container.querySelectorAll("img, picture, source")).toHaveLength(1);
+    expect(container.querySelector('[data-landing-image="about"] img')).not.toBeNull();
+    expect(container.querySelector('[data-landing-image="about"] img')!.getAttribute("src")).toContain(
+      "product-serum-gold-dropper",
+    );
   });
 
 });
 
 describe("2.21 — section images", () => {
-  it("treatments still render from the mocked getTreatments, alongside one section-level atmosphere image", async () => {
-    getTreatmentsMock.mockReset();
-    getTreatmentsMock.mockResolvedValue(FAKE_TREATMENTS);
-    const ui = await TreatmentsSection();
-    const { container } = render(<>{ui}</>);
-    expect(getTreatmentsMock).toHaveBeenCalledTimes(1);
-    const list = container.querySelector("[data-treatments-list]") as HTMLElement;
-    expect(within(list).getAllByRole("listitem")).toHaveLength(FAKE_TREATMENTS.length);
-    for (const t of FAKE_TREATMENTS) {
-      expect(screen.getByRole("heading", { level: 3, name: t.name })).toBeInTheDocument();
-    }
+  it("the treatments menu (static data, TreatmentMenuSection) has one section-level atmosphere image and none on its cards", () => {
+    const { container } = render(<TreatmentMenuSection />);
     // תמונה אחת לסקשן — לא תמונה לכל טיפול.
     expect(container.querySelectorAll("img")).toHaveLength(1);
-    expect(list.querySelectorAll("img")).toHaveLength(0);
     expect(screen.getByRole("img", { name: SECTION_IMAGES.treatments.alt })).toBeInTheDocument();
+    expect(container.querySelector('[data-landing-image="treatments"] img')).not.toBeNull();
+    const cards = container.querySelectorAll("button");
+    cards.forEach((c) => expect(c.querySelectorAll("img")).toHaveLength(0));
   });
 
   it("every section image comes from the 2.19 data source, is wrapped in an overflow-hidden [data-landing-image] with a fixed aspect, lazy and sized; only the Hero has priority", async () => {
     const { container } = await renderLandingPage();
     const wrappers = Array.from(container.querySelectorAll<HTMLElement>("[data-landing-image]"));
-    expect(wrappers.map((w) => w.dataset.landingImage)).toEqual(["hero", "treatments", "divider", "about"]);
+    expect(wrappers.map((w) => w.dataset.landingImage)).toEqual(["hero", "treatments", "about"]);
 
     const sources = new Set<string>(Object.values(STOCK_IMAGES).map((i) => i.src));
     for (const w of wrappers) {
@@ -206,10 +191,11 @@ describe("2.21 — section images", () => {
       "alt",
       SECTION_IMAGES.treatments.alt,
     );
-    expect(container.querySelector('[data-landing-image="about"] img')).toHaveAttribute("alt", SECTION_IMAGES.about.alt);
-    // המפריד דקורטיבי: alt ריק ומוסתר מטכנולוגיה מסייעת.
-    expect(container.querySelector('[data-landing-image="divider"] img')).toHaveAttribute("alt", "");
-    expect(container.querySelector("[data-landing-divider]")).toHaveAttribute("aria-hidden", "true");
+    // תמונת about = מוצר (productSerumDropper) ליד הטקסט; לא בכרטיסי הטיפולים.
+    expect(container.querySelector('[data-landing-image="about"] img')).toHaveAttribute(
+      "alt",
+      STOCK_IMAGES.productSerumDropper.alt,
+    );
   });
 
   it("frame-zoom appears only on wrappers that contain a real image", async () => {

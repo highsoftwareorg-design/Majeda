@@ -8,10 +8,13 @@
  *   1. SignedConsent — ניתוק (appointmentId=null); הטופס החתום נשמר אצל הלקוח/ה.
  *   2. ConsentOverride — מחיקה (Restrict על appointmentId; רשומת audit שייכת רק לתור).
  *   3. AppointmentStatusHistory — מחיקה (Cascade ממילא; מפורש למען הבהירות).
+ *   3ב. Message — מחיקה **רק** של שורות סימון ביטול/שחזור (sourceType='appointment', status CANCELED/RESTORED).
  *   4. Appointment — מחיקת התור עצמו.
  *
  * הערה: הודעות תזכורת (`Message`) אינן נמחקות — הקישור אליהן הוא sourceType/sourceId רך
- * (ללא FK); sourceId עשוי להצביע לתור שנמחק (מקובל).
+ * (ללא FK); sourceId עשוי להצביע לתור שנמחק (מקובל). הודעות אמיתיות (SENT/FAILED/MOCK וכו')
+ * נשארות כהיסטוריה. יוצא מכלל זה רק שורות סימון ביטול/שחזור של §21 (סטטוס CANCELED/RESTORED)
+ * — אלה נמחקות יחד עם התור (שלב 3ב), כי הן אינן הודעה שנשלחה אלא סימון מצב של התור.
  *
  * הערה (פרטיות — §11): אין להדפיס ללוג PII.
  */
@@ -47,6 +50,15 @@ export async function hardDeleteAppointment(appointmentId: string): Promise<bool
 
       // 3. היסטוריית סטטוס — מחיקה מפורשת (Cascade ממילא).
       await tx.appointmentStatusHistory.deleteMany({ where: { appointmentId } });
+
+      // 3ב. שורות סימון ביטול/שחזור של §21 בלבד — הודעות אמיתיות נשארות כהיסטוריה.
+      await tx.message.deleteMany({
+        where: {
+          sourceType: "appointment",
+          sourceId: appointmentId,
+          status: { in: ["CANCELED", "RESTORED"] },
+        },
+      });
 
       // 4. התור עצמו.
       await tx.appointment.delete({ where: { id: appointmentId } });

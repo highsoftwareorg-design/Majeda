@@ -64,5 +64,7 @@ export const config = {
     "/tasks/:path*",
     "/campaigns",
     "/campaigns/:path*",
+    "/pending-messages",
+    "/pending-messages/:path*",
   ],
 };

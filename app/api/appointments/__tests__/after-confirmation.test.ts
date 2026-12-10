@@ -94,8 +94,8 @@ function makePostRequest(body: unknown): Request {
 const VALID_BODY = {
   clientId: "client-1",
   therapist: "מג'ידה",
-  startTime: "2026-11-10T10:00:00.000Z",
-  endTime: "2026-11-10T11:00:00.000Z",
+  startTime: "2027-11-10T10:00:00.000Z",
+  endTime: "2027-11-10T11:00:00.000Z",
   treatmentId: "treatment-1",
   room: "חדר 1",
 };

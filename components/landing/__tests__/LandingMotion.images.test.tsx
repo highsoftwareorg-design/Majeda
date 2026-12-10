@@ -32,25 +32,25 @@ const mq = vi.hoisted(() => {
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { LandingMotion } from "@/components/landing/LandingMotion";
-import { LandingMotionSectionReady } from "@/components/landing/LandingMotionSectionReady";
 import { Hero } from "@/components/landing/Hero";
-import { SectionDivider } from "@/components/landing/SectionDivider";
 import { AboutSection } from "@/components/landing/AboutSection";
 import { haltLandingMotion, LANDING_MOTION_HALT_ATTR } from "@/lib/motion/landing-motion";
 
-/** תחליף מינימלי לסקשן הטיפולים ה-streamed (Server Component אסינכרוני עם DB) — אותו מבנה תמונה. */
+/** תחליף מינימלי לסקשן הטיפולים (נמצא ב-DOM בעת ה-hydration, משימה 22.23) — אותו מבנה תמונה. */
 function FakeTreatmentsImage() {
   return (
-    <LandingMotionSectionReady section="treatments">
-      <section data-treatments>
-        <div data-landing-image="treatments" className="frame-zoom relative aspect-landscape overflow-hidden">
-          <div data-landing-parallax className="absolute inset-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/images/stock/x.webp" alt="תמונת בדיקה" />
-          </div>
+    <section data-treatments data-reveal-section>
+      <div
+        data-landing-image="treatments"
+        data-reveal="media"
+        className="frame-zoom relative aspect-landscape overflow-hidden"
+      >
+        <div data-landing-parallax className="absolute inset-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/images/stock/x.webp" alt="תמונת בדיקה" />
         </div>
-      </section>
-    </LandingMotionSectionReady>
+      </div>
+    </section>
   );
 }
 
@@ -60,7 +60,6 @@ function renderPage() {
       <LandingMotion />
       <Hero />
       <FakeTreatmentsImage />
-      <SectionDivider />
       <AboutSection />
     </main>,
   );
@@ -98,7 +97,7 @@ describe("LandingMotion — image parallax & clip reveal (task 2.22)", () => {
   it("every image has an inner [data-landing-parallax] layer inside an overflow-hidden container", () => {
     const { container } = renderPage();
     const wrappers = container.querySelectorAll<HTMLElement>("[data-landing-image]");
-    expect(wrappers.length).toBe(4);
+    expect(wrappers.length).toBe(3); // hero + treatments + about (תמונת מוצר ליד הטקסט; divider הוסר — משימה 22.8)
     wrappers.forEach((w) => {
       expect(w.className).toMatch(/(^|\s)overflow-hidden(\s|$)/);
       const layer = w.querySelector(":scope > [data-landing-parallax]");
@@ -125,16 +124,17 @@ describe("LandingMotion — image parallax & clip reveal (task 2.22)", () => {
     unmount();
   });
 
-  it("with no-preference: parallax on the inner layer only, clip on the container, never on the img", () => {
+  it("with no-preference: parallax on the inner layer only, media reveal (opacity + y) on the container, never on the img", () => {
     mq.reduce = false;
     const before = ScrollTrigger.getAll().length;
     const { container, unmount } = renderPage();
     expect(ScrollTrigger.getAll().length).toBeGreaterThan(before);
 
-    for (const kind of ["treatments", "divider", "about"]) {
+    for (const kind of ["treatments"]) {
       const wrapper = container.querySelector<HTMLElement>(`[data-landing-image="${kind}"]`)!;
-      expect(wrapper.style.clipPath, kind).toMatch(/^inset\(/);
-      expect(wrapper.style.transform, kind).toBe("");
+      // 22.23: המכל מונפש כ-media של הסקשן (מצב התחלה: opacity 0, y 16) — לא clip
+      expect(wrapper.style.opacity, kind).toBe("0");
+      expect(wrapper.style.transform, kind).toMatch(/translate\(0px,\s*16px\)/);
       const layer = wrapper.querySelector<HTMLElement>("[data-landing-parallax]")!;
       expect(layer.style.transform, kind).toMatch(/scale\(1\.08/);
       expect(layer.style.transform, kind).not.toMatch(/translate\(\s*-?[1-9]/); // ציר x נשאר 0

@@ -189,6 +189,11 @@
   --duration-quick: 180ms; /* hover/focus */
   --duration-base: 320ms;
   --duration-slow: 700ms; /* zoom תמונה */
+  /* משימה 22.21 — טוקני תנועה לכניסה (C). ללא שימוש בסימון בלבד; האנימציה עצמה בשלב 22.2x. */
+  --duration-reveal: 900ms; /* כניסת סקשן */
+  --duration-hero: 1800ms; /* רצף ה-Hero */
+  --duration-card: 350ms; /* מעבר צבע/border של כרטיס טיפול (300-400) */
+  --stagger-reveal: 120ms; /* הפרש בין אלמנטים ברצף */
 }
 
 @theme inline {
@@ -314,15 +319,6 @@
   background-image: var(--gradient-gilded);
 }
 
-/* מסגרת קשת — מוטיב החתימה היחיד של הדף (לתמונות/placeholders בלבד).
-   הרדיוס העליון = חצי רוחב (50% אופקי; 37.5% אנכי = 50% רוחב ביחס 3:4). */
-@utility frame-arch {
-  position: relative;
-  aspect-ratio: var(--aspect-arch);
-  overflow: hidden;
-  border-radius: 50% 50% var(--radius-frame) var(--radius-frame) / 37.5% 37.5% var(--radius-frame) var(--radius-frame);
-  isolation: isolate;
-}
 /* קו שיער חיצוני העוקב אחרי צורת המסגרת (outline עם offset) */
 @utility frame-hairline-dark {
   outline: 1px solid var(--color-hairline-dark);

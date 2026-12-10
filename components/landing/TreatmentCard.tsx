@@ -20,9 +20,13 @@
  *   שפתח את הדיאלוג (ראו הערה ב-`TreatmentCardProps.ref`).
  *
  * עיצוב: לוגי בלבד (`ps-/pe-/start/end`, `text-start`, `items-start`). ללא `transition: all`:
- * `transition-[transform,border-color]`. Hover/focus = `translateY(-2px)` + `border-gold-dark`, ורק
- * תחת `motion-safe:` (ראו הערה על `motion-reduce` ליד ה-className). צבעים וטוקנים קיימים בלבד:
- * טקסט charcoal/gold-deep על porcelain/60 מעל champagne-wash (ניגודיות AA, ראו `styles/tokens.css`).
+ * `transition-[transform,border-color,color]` ב-`--duration-card` (350ms) ו-`--ease-luxe`.
+ * Hover/focus-visible = `translateY(-4px)` + `border-gold-dark` + צל רך דרך `::after` (`after:opacity-0`
+ * -> `opacity-100`; הצל מוכן מראש ב-`shadow-lift`, בלי אנימציית `box-shadow`). כל תנועה תחת
+ * `motion-safe:`; `hover:` כבר עטוף ב-`@media (hover: hover)` ב-Tailwind v4 (אין hover דביק במגע).
+ * תחת `motion-reduce` אין מעבר כלל (שינוי צבע מיידי). **ללא תמונות ו-zoom בכרטיסים** (OQ-22.5).
+ * צבעים וטוקנים קיימים בלבד: טקסט charcoal/gold-deep על porcelain/60 מעל champagne-wash
+ * (ניגודיות AA, ראו `styles/tokens.css`).
  */
 
 import type { Ref } from "react";
@@ -65,13 +69,18 @@ export function TreatmentCard({ item, category, onSelect, ref, className }: Trea
         aria-haspopup="dialog"
         onClick={() => onSelect(item, category)}
         className={cn(
-          "group flex h-full min-h-11 w-full flex-col items-start gap-4 rounded-frame border border-hairline-light bg-porcelain/60 p-6 text-start",
-          "transition-[transform,border-color] duration-(--duration-quick) ease-luxe",
+          "group relative isolate flex h-full min-h-11 w-full flex-col items-start gap-4 rounded-frame border border-hairline-light bg-porcelain/60 p-6 text-start",
+          "transition-[transform,border-color,color] duration-(--duration-card) ease-luxe motion-reduce:transition-none",
+          // צל רך: ::after שקוף מראש עם shadow-lift, מופעה ב-opacity בלבד (ללא transition של box-shadow).
+          // -z-10 בתוך הקונטקסט של isolate: הצל נשאר מאחורי התוכן ולא נוגע בלחיצות.
+          "after:pointer-events-none after:absolute after:inset-0 after:-z-10 after:rounded-frame after:content-[''] after:opacity-0 after:shadow-lift",
+          "after:transition-opacity after:duration-(--duration-card) after:ease-luxe motion-reduce:after:transition-none",
           "hover:border-gold-dark focus-visible:border-gold-dark",
+          "hover:after:opacity-100 focus-visible:after:opacity-100",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-dark",
           // תנועה רק כשאין הפחתת תנועה. הערה: `motion-reduce:transform-none` לבדו לא מספיק כאן,
           // כי מצב hover (pseudo-class) בעל ספציפיות גבוהה יותר מ-`motion-reduce:` ויגבר עליו.
-          "motion-safe:hover:[transform:translateY(-2px)] motion-safe:focus-visible:[transform:translateY(-2px)]",
+          "motion-safe:hover:[transform:translateY(-4px)] motion-safe:focus-visible:[transform:translateY(-4px)]",
         )}
       >
         <span

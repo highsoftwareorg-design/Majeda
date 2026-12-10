@@ -43,6 +43,7 @@ import { sendTemplatedMessage } from '@/lib/whatsapp/send-with-template';
 import { clientNameOrFallback, stripLeadingTreatmentWord } from '@/lib/whatsapp/template-values';
 import { hasReachedFailedCap, logCapSkips } from '@/lib/whatsapp/retry-cap';
 import { isRealMode } from '@/lib/whatsapp/mode';
+import { CANCELED_STATUS, RESTORED_STATUS } from '@/lib/pending-messages/constants';
 
 /** תבנית ברירת המחדל לתזכורת מעקב אחרי טיפול (UTILITY). */
 const DEFAULT_FOLLOWUP_TEMPLATE = 'post_treatment_followup';
@@ -61,10 +62,14 @@ export interface ProcessFollowUpsResult {
 /**
  * ההודעה החיה (לא FAILED) הראשונה שנוצרה עבור מעקב — לפי (createdAt, id).
  * משמשת גם לבדיקה המוקדמת (קיימת הודעה?) וגם להכרעת המירוץ אחרי היצירה.
+ * 21.5: שורות ביטול (CANCELED) ושחזור (RESTORED) אינן "הודעה חיה" — לא חוסמות ולא מקושרות כ-messageId.
  */
 async function findLiveFollowUpMessage(followUpId: string): Promise<{ id: string } | null> {
   // 17.8: ב-real מתעלמים גם מ-MOCK (הודעת יומן ישנה לא תחסום שליחה אמיתית)
-  const excluded = isRealMode() ? ['FAILED', 'MOCK'] : ['FAILED'];
+  // 21.5: ב-real ובמצב mock מתעלמים מ-CANCELED ו-RESTORED
+  const excluded = isRealMode()
+    ? ['FAILED', 'MOCK', CANCELED_STATUS, RESTORED_STATUS]
+    : ['FAILED', CANCELED_STATUS, RESTORED_STATUS];
   return prisma.message.findFirst({
     where: {
       sourceType: 'follow_up',

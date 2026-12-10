@@ -4,6 +4,11 @@ import {
   AdminTasksList,
   type AdminTaskItem,
 } from "@/components/followups/AdminTasksList";
+import {
+  FailedMessagesList,
+  type FailedMessageItem,
+} from "@/components/followups/FailedMessagesList";
+import { getFailedMessageTasks } from "@/lib/tasks/failed-messages";
 
 /**
  * מסך משימות "להתקשר היום" לאדמין (משימה 8.6, FR-FU-04).
@@ -24,6 +29,22 @@ export default async function TasksPage() {
     },
     orderBy: { followUp: { scheduledDate: "asc" } },
   });
+
+  const failedTasks = await getFailedMessageTasks(new Date());
+  const failedMessages: FailedMessageItem[] = failedTasks.map((task) => ({
+    key: task.key,
+    clientId: task.clientId,
+    clientName: task.clientName,
+    kindLabel: task.kindLabel,
+    appointmentDateTime: task.appointmentStartTime.toLocaleString("he-IL", {
+      timeZone: "Asia/Jerusalem",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  }));
 
   const tasks: AdminTaskItem[] = openTasks.map((task) => ({
     id: task.id,
@@ -59,6 +80,8 @@ export default async function TasksPage() {
         </header>
 
         <AdminTasksList initialTasks={tasks} />
+
+        <FailedMessagesList items={failedMessages} />
       </div>
     </div>
   );

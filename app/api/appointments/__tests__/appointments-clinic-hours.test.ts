@@ -124,8 +124,8 @@ describe("POST /api/appointments — תור לפני שעת הפתיחה שבה�
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T06:00:00.000Z",
-      endTime: "2026-11-10T06:30:00.000Z",
+      startTime: "2027-11-10T06:00:00.000Z",
+      endTime: "2027-11-10T06:30:00.000Z",
       treatmentId: "treatment-1",
     });
 
@@ -149,8 +149,8 @@ describe("POST /api/appointments — תור שמסתיים אחרי שעת הס�
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T20:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T20:00:00.000Z",
       treatmentId: "treatment-1",
     });
 
@@ -173,8 +173,8 @@ describe("POST /api/appointments — תור תקין בתוך שעות פעיל�
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-11-10T10:00:00.000Z",
-      endTime: "2026-11-10T11:00:00.000Z",
+      startTime: "2027-11-10T10:00:00.000Z",
+      endTime: "2027-11-10T11:00:00.000Z",
       treatmentId: "treatment-1",
     });
 
@@ -192,8 +192,8 @@ describe("POST /api/appointments — תור תקין בתוך שעות פעיל�
     const req = makePostRequest({
       clientId: "client-1",
       therapist: "מג'ידה",
-      startTime: "2026-12-03T07:00:00.000Z",
-      endTime: "2026-12-03T08:00:00.000Z",
+      startTime: "2027-12-03T07:00:00.000Z",
+      endTime: "2027-12-03T08:00:00.000Z",
       treatmentId: "treatment-1",
     });
 

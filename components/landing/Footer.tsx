@@ -1,7 +1,6 @@
 /**
  * Footer של דף הנחיתה (משימה 2.8).
- * קישורים משפטיים: /accessibility (הצהרת נגישות, 2.18) ו-/terms (תקנון ותנאי שימוש) קיימים;
- * /privacy (מדיניות פרטיות) עדיין קישור placeholder — העמוד טרם נוצר.
+ * קישורים משפטיים: /privacy (מדיניות פרטיות), /accessibility (הצהרת נגישות, 2.18) ו-/terms (תקנון ותנאי שימוש) — כולם קיימים.
  */
 
 import Link from "next/link";
@@ -44,7 +43,7 @@ export function Footer() {
     >
       <div className="mx-auto flex w-full max-w-landing flex-col items-center gap-8 text-center">
         <div className="flex flex-col items-center gap-4">
-          <Logo variant="transparent" asIcon size={72} />
+          <Logo variant="transparent" asIcon size={128} />
           <span aria-hidden="true" className="rule-gilded" />
         </div>
 

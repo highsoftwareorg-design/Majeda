@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { AboutSection } from "@/components/landing/AboutSection";
-import { SECTION_IMAGES } from "@/lib/landing/section-images";
+import { STOCK_IMAGES } from "@/lib/landing/stock-images";
 
 const BODY =
   "מג'ידה Beauté Center היא מרפאת יופי וטיפוח בוטיקית, המשלבת מקצועיות, טכנולוגיה מתקדמת ויחס אישי חם. הצוות שלנו מלווה כל לקוחה לאורך המסע שלה — מהייעוץ הראשוני ועד לתוצאות הרצויות — תוך שמירה על סטנדרטים גבוהים של בטיחות, היגיינה ושירות.";
@@ -65,19 +65,57 @@ describe("AboutSection — team list removed (20.8/20.9)", () => {
     for (const role of REMOVED_ROLES) expect(src).not.toContain(role);
   });
 
-  it("has exactly one image: the atmosphere image from SECTION_IMAGES.about, and no other <img>", () => {
-    const { container } = render(<AboutSection />);
-    const imgs = container.querySelectorAll("img");
-    expect(imgs).toHaveLength(1);
-    expect(imgs[0]).toHaveAttribute("alt", SECTION_IMAGES.about.alt);
-    expect(imgs[0].closest('[data-landing-image="about"]')).not.toBeNull();
-    expect(container.querySelectorAll("picture, source, svg[role='img']")).toHaveLength(0);
-  });
-
-  it("has no leftover second-row grid classes (no empty gap on desktop)", () => {
+  it("has exactly one image: the product stock photo beside the text (STOCK_IMAGES.productSerumDropper)", () => {
     const { container } = render(<AboutSection />);
     const section = container.querySelector("section#about")!;
-    expect(section.innerHTML).not.toMatch(/row-start-2|row-span-2/);
+    const imgs = section.querySelectorAll("img");
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]).toHaveAttribute("alt", STOCK_IMAGES.productSerumDropper.alt);
+    expect(imgs[0].getAttribute("src")).toContain("product-serum-gold-dropper.webp");
+    expect(imgs[0]).toHaveAttribute("loading", "lazy");
+    expect(section.querySelectorAll("picture, source, svg[role='img']")).toHaveLength(0);
+  });
+
+  it("wraps the image in a fixed-ratio, overflow-hidden frame with the reveal and parallax hooks", () => {
+    const { container } = render(<AboutSection />);
+    const wrapper = container.querySelector<HTMLElement>('section#about [data-landing-image="about"]')!;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper).toHaveAttribute("data-reveal", "media");
+    expect(wrapper.className).toMatch(/(^|\s)overflow-hidden(\s|$)/);
+    expect(wrapper.className).toMatch(/(^|\s)aspect-landscape(\s|$)/);
+    expect(wrapper.className).toMatch(/(^|\s)frame-hairline-light(\s|$)/);
+    expect(wrapper.querySelector(":scope > [data-landing-parallax] > img")).not.toBeNull();
+  });
+
+  it("has no leftover second-row grid classes; two columns from md, single column on mobile", () => {
+    const { container } = render(<AboutSection />);
+    const section = container.querySelector("section#about")!;
+    expect(section.innerHTML).not.toMatch(/row-start-2|row-span-2|lg:grid-cols-\[7fr_5fr\]/);
+    const grid = section.querySelector("[data-about-copy]")!.parentElement!;
+    expect(grid.className).toMatch(/(^|\s)grid-cols-1(\s|$)/);
+    expect(grid.className).toMatch(/(^|\s)md:grid-cols-2(\s|$)/);
+  });
+
+  it("keeps the text column first in DOM order (reads first in RTL, stacks first on mobile)", () => {
+    const { container } = render(<AboutSection />);
+    const copy = container.querySelector("[data-about-copy]")!;
+    const image = container.querySelector('[data-landing-image="about"]')!;
+    expect(copy.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has no '02 /' eyebrow label (removed in 22.5)", () => {
+    const { container } = render(<AboutSection />);
+    expect(container.querySelector("section#about")!.textContent).not.toContain("02 /");
+    expect(container.querySelector("section#about")!.textContent).not.toContain("אודות MAJIDA");
+  });
+
+  it("keeps data-about-copy and the section band attributes", () => {
+    const { container } = render(<AboutSection />);
+    const section = container.querySelector("section#about")!;
+    expect(container.querySelector("[data-about-copy]")).not.toBeNull();
+    expect(section).toHaveAttribute("data-band", "light");
+    expect(section).toHaveAttribute("data-band-tone", "porcelain");
+    expect(section).toHaveAttribute("aria-labelledby", "about-heading");
   });
 });
 

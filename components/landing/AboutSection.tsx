@@ -1,43 +1,46 @@
 import Image from "next/image";
-import { SECTION_IMAGES } from "@/lib/landing/section-images";
+import { STOCK_IMAGES } from "@/lib/landing/stock-images";
 
 /**
  * סקשן "אודות המרפאה" בדף הנחיתה (משימה 2.5).
  * טקסט סטטי לדוגמה בלבד (אין חיבור למסד נתונים/CMS בשלב זה) —
  * תוכן שיווקי להמחשה.
  *
+ * תמונה ליד הטקסט (בקשת הבעלים — מילוי חלל ויזואלי): `STOCK_IMAGES.productSerumDropper`
+ * (תמונת סטוק של מוצר, בלי אנשים). בדסקטופ (md+) שני טורים: טקסט בטור ההתחלה (ימין ב-RTL),
+ * תמונה בטור הסיום (שמאל). במובייל: טקסט ואז תמונה, בערימה. לא נוסף אנימציה חדשה —
+ * החשיפה דרך `data-reveal="media"` של מנוע LandingMotion הקיים (מכבד reduced-motion).
+ *
  * משימה 2.14 — יישום כיוון העיצוב "אטלייה נואר ושמפניה" (2.11):
  * - מאפייני data-about* הם עוגנים יציבים לאנימציה ב-2.16.
  *
- * משימה 2.21 — קצב רצועות + תמונת אווירה:
+ * משימה 2.21 — קצב רצועות:
  * - רצועה בהירה (porcelain). טקסט (WCAG): כותרת/גוף charcoal 16.94.
  *   קווי שיער hairline-light.
- * - תמונת אווירה של חדר הטיפולים (SECTION_IMAGES.about, ללא פנים) במסגרת **מלבנית**
- *   (rounded-frame, 4:5) — תמונה יחידה בסקשן.
- * - [data-landing-image] הוא מכל overflow:hidden — עוגן ל-parallax/clip של 2.22.
  *
  * משימה 20.8 — הסרת רשימת הצוות:
  * - הוסרה רשימת הצוות (שמות, תפקידים ודיוקני placeholder) וכותרת המשנה "והצוות".
  * - **אילוץ יושרה (חובה):** אין להציג אנשים, שמות או תפקידים בסקשן זה עד שהבעלים
  *   תספק צוות אמיתי. הפסקה הכללית ("הצוות שלנו מלווה...") היא טקסט כללי ואינה רשימת אנשים.
- * - הגריד הוא שורה אחת: העתק בעמודה 1 ותמונה בעמודה 2 (ללא שורה שנייה), כך שאין רווח ריק.
+ *
+ * משימה 22.5 — סקשן טקסט בלבד:
+ * - הוסרו האייברו "02 / אודות MAJIDA" ובלוק תמונת האווירה כולו (וכן הייבוא של SECTION_IMAGES).
+ * - הגריד הפך לעמודה אחת (טקסט בלבד, measure-prose, מיושר start לפי כיוון המסמך RTL).
  */
 export function AboutSection() {
   return (
     <section
       id="about"
       data-about
+      data-reveal-section
       data-band="light"
       data-band-tone="porcelain"
       className="w-full bg-porcelain px-gutter py-section"
       aria-labelledby="about-heading"
     >
-      <div className="mx-auto grid w-full max-w-landing grid-cols-1 gap-stack lg:grid-cols-[7fr_5fr] lg:items-center lg:gap-x-grid">
-        <div data-about-copy className="flex min-w-0 flex-col items-start gap-6 lg:col-start-1 lg:row-start-1">
-          <header data-section-heading className="flex flex-col items-start gap-6">
-            <p className="font-body text-xs font-semibold uppercase tracking-widest text-gold-deep">
-              02 / אודות MAJIDA
-            </p>
+      <div className="mx-auto grid w-full max-w-landing grid-cols-1 items-center gap-grid md:grid-cols-2">
+        <div data-about-copy className="flex min-w-0 flex-col items-start gap-6">
+          <header data-section-heading data-reveal="heading" className="flex flex-col items-start gap-6">
             <h2
               id="about-heading"
               className="measure-heading font-heading text-h2 font-medium text-charcoal"
@@ -47,7 +50,7 @@ export function AboutSection() {
             <span aria-hidden="true" className="rule-gilded" />
           </header>
           {/* charcoal על porcelain: 16.94:1 */}
-          <p className="measure-prose text-lead text-charcoal">
+          <p data-reveal="text" className="measure-prose text-lead text-charcoal">
             מג&apos;ידה Beauté Center היא מרפאת יופי וטיפוח בוטיקית, המשלבת מקצועיות,
             טכנולוגיה מתקדמת ויחס אישי חם. הצוות שלנו מלווה כל לקוחה לאורך המסע שלה —
             מהייעוץ הראשוני ועד לתוצאות הרצויות — תוך שמירה על סטנדרטים גבוהים של
@@ -55,18 +58,18 @@ export function AboutSection() {
           </p>
         </div>
 
-        {/* תמונת האווירה — בעמודה 2 (שמאל ב-RTL) באותה שורה כמו הטקסט; lazy */}
         <div
           data-landing-image="about"
-          className="frame-zoom frame-hairline-light relative aspect-portrait w-full overflow-hidden rounded-frame bg-sand sm:max-w-md lg:col-start-2 lg:row-start-1 lg:max-w-none"
+          data-reveal="media"
+          className="frame-zoom frame-hairline-light relative aspect-landscape w-full min-w-0 overflow-hidden rounded-frame bg-sand"
         >
-          {/* 2.22: שכבת parallax פנימית — frame-zoom ממשיך לפעול על ה-img עצמו (אין התנגשות transform) */}
           <div data-landing-parallax className="absolute inset-0">
             <Image
-              src={SECTION_IMAGES.about.src}
-              alt={SECTION_IMAGES.about.alt}
+              src={STOCK_IMAGES.productSerumDropper.src}
+              alt={STOCK_IMAGES.productSerumDropper.alt}
               fill
-              sizes="(min-width: 1280px) 460px, (min-width: 1024px) 40vw, (min-width: 640px) 448px, 100vw"
+              loading="lazy"
+              sizes="(min-width: 1152px) 560px, (min-width: 768px) 45vw, 100vw"
               className="object-cover"
             />
           </div>

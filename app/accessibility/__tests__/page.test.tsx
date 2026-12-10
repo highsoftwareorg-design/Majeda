@@ -2,6 +2,14 @@ import { describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import AccessibilityStatementPage, { metadata } from "@/app/accessibility/page";
+import {
+  LEGAL_ACCESS_PHYSICAL_TEXT,
+  LEGAL_ADDRESS,
+  LEGAL_CONTACT_NAME,
+  LEGAL_CONTACT_PHONE_DISPLAY,
+  LEGAL_CONTACT_PHONE_TEL,
+  LEGAL_EFFECTIVE_DATE,
+} from "@/lib/legal/facts";
 
 /** משימה 2.18 — דף הצהרת הנגישות. */
 describe("/accessibility statement page", () => {
@@ -42,15 +50,31 @@ describe("/accessibility statement page", () => {
     }
   });
 
-  it("marks coordinator contact details and review date as clinic placeholders", () => {
+  it("shows no placeholders and fills coordinator contact, address and review date from facts", () => {
     const { container } = render(<AccessibilityStatementPage />);
-    const placeholders = container.querySelectorAll("[data-placeholder]");
-    expect(placeholders.length).toBeGreaterThanOrEqual(6);
-    placeholders.forEach((el) => expect(el).toHaveTextContent(/^\[למילוי ע״י הקליניקה: .+\]$/));
+    expect(container.querySelectorAll("[data-placeholder]")).toHaveLength(0);
+
+    const main = screen.getByRole("main");
+    expect(main).toHaveTextContent(LEGAL_ACCESS_PHYSICAL_TEXT);
+    expect(main).toHaveTextContent(LEGAL_ADDRESS);
+    expect(main).not.toHaveTextContent(/מעלית|רמפה|חניה/);
+    expect(main).not.toHaveTextContent(/לפני\/אחרי|לפני ואחרי/);
+    expect(main).not.toHaveTextContent("דיוקנאות הצוות");
+
     const contact = screen.getByRole("region", { name: "פנייה בנושא נגישות" });
-    for (const label of ["רכז/ת הנגישות", "טלפון", "דוא״ל"]) {
+    for (const label of ["רכז/ת הנגישות", "טלפון", "כתובת"]) {
       expect(within(contact).getByText(label)).toBeInTheDocument();
     }
+    expect(within(contact).getByText(LEGAL_CONTACT_NAME)).toBeInTheDocument();
+    expect(within(contact).queryByText("דוא״ל")).toBeNull();
+    expect(container.querySelector('a[href^="mailto:"]')).toBeNull();
+    expect(contact.querySelector(`a[href="tel:${LEGAL_CONTACT_PHONE_TEL}"]`)).toHaveTextContent(
+      LEGAL_CONTACT_PHONE_DISPLAY,
+    );
+
+    expect(screen.getByRole("heading", { level: 2, name: "עדכון ההצהרה" }).parentElement).toHaveTextContent(
+      LEGAL_EFFECTIVE_DATE,
+    );
   });
 
   it("keeps the footer link to /accessibility", () => {

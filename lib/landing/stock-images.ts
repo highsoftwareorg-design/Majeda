@@ -6,7 +6,7 @@
  * מתועדים ב-`public/images/stock/CREDITS.md`.
  *
  * מגבלת יושרה (חובה): אסור להשתמש בתמונות אלה כתוצאת "לפני/אחרי" או כייצוג של צוות
- * הקליניקה. הן משמשות רק לאווירה: Hero, טיפולים, אודות ומפרידים/טקסטורות.
+ * הקליניקה. הן משמשות רק לאווירה: Hero, טיפולים ומפרידים/טקסטורות.
  *
  * רכיבים צורכים את התמונות דרך `STOCK_IMAGES` / `getStockImage()` בלבד, ואינם מחזיקים
  * נתיבים או טקסט alt קשיחים. `width`/`height` הם הממדים האמיתיים של הקובץ (מונע CLS ב-next/image).
@@ -44,27 +44,11 @@ export const STOCK_IMAGES = {
     placeholder: true,
     role: "treatments",
   },
-  aboutSerumDropper: {
-    src: "/images/stock/about-serum-dropper-gloved.webp",
-    width: 1600,
-    height: 2397,
-    alt: "ידיים בכפפות לבנות מטפטפות סרום מטפטפת זכוכית מעל אמה, לצד בקבוקון ענבר ללא תווית — טיפול אסתטי, ללא פנים",
-    placeholder: true,
-    role: "about",
-  },
   productSerumDropper: {
     src: "/images/stock/product-serum-gold-dropper.webp",
     width: 1600,
     height: 1067,
     alt: "בקבוקון סרום מזכוכית חלבית עם פקק טפטפת ותווית בגוון זהב, על משטח בהיר",
-    placeholder: true,
-    role: "divider",
-  },
-  textureCreamSmear: {
-    src: "/images/stock/texture-cream-smear-champagne.webp",
-    width: 1600,
-    height: 1702,
-    alt: "מריחה של קרם לבן על רקע בגוון שמפניה",
     placeholder: true,
     role: "divider",
   },

@@ -1,4 +1,5 @@
 import {
+  BellRing,
   CalendarDays,
   FileSignature,
   ListChecks,
@@ -27,6 +28,7 @@ export const adminNavItems: readonly AdminNavItem[] = [
   { label: "לקוחות", href: "/clients", icon: Users },
   { label: "יומן", href: "/calendar", icon: CalendarDays },
   { label: "משימות", href: "/tasks", icon: ListChecks },
+  { label: "הודעות ממתינות", href: "/pending-messages", icon: BellRing },
   { label: "קמפיינים", href: "/campaigns", icon: Megaphone },
   { label: "טפסי הסכמה", href: "/consent-templates", icon: FileSignature },
   { label: "קטלוג טיפולים", href: "/treatments", icon: Sparkles },
