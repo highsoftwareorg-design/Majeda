@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import PrivacyPolicyPage, { metadata } from "@/app/privacy/page";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import {
   LEGAL_ADDRESS,
   LEGAL_BUSINESS_ID,
@@ -9,6 +11,9 @@ import {
   LEGAL_EFFECTIVE_DATE,
   LEGAL_RETENTION_TEXT,
 } from "@/lib/legal/facts";
+
+/** משימה 25.12 — הבדיקות הקיימות רצות תחת `he` (הנוסח העברי נשאר ללא שינוי בשלב זה). */
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 
 /** מדיניות פרטיות — דף סטטי (מודל: app/accessibility/page.tsx). */
 describe("/privacy page", () => {
@@ -22,7 +27,8 @@ describe("/privacy page", () => {
     expect(screen.getByRole("main")).toHaveAttribute("dir", "rtl");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("מדיניות פרטיות");
-    expect(metadata.title).toBe("מדיניות פרטיות");
+    // משימה 25.13 — המטא-דאטה סטטית בערבית (הגוף בעברית תחת `he`).
+    expect(metadata.title).toEqual({ absolute: "سياسة الخصوصية | MAJIDA Beauté Center" });
   });
 
   it("renders the draft-notice aside", () => {

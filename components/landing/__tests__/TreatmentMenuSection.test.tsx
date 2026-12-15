@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import { TreatmentMenuSection } from "@/components/landing/TreatmentMenuSection";
 import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
@@ -46,7 +47,7 @@ function panelOf(categoryId: string, container: HTMLElement): HTMLElement {
 
 describe("TreatmentMenuSection — structure", () => {
   it("is the #treatments light champagne band with its data hooks and labelled by the h2", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const section = container.querySelector("section#treatments")!;
     expect(section).not.toBeNull();
     expect(section).toHaveAttribute("data-treatments");
@@ -61,13 +62,13 @@ describe("TreatmentMenuSection — structure", () => {
   });
 
   it("shows the h2 'הטיפולים שלנו' and no '01 / הטיפולים' eyebrow", () => {
-    render(<TreatmentMenuSection />);
+    renderWithLang(<TreatmentMenuSection />, "he");
     expect(screen.getByRole("heading", { level: 2, name: /הטיפולים שלנו/ })).toBeInTheDocument();
     expect(screen.queryByText("01 / הטיפולים")).not.toBeInTheDocument();
   });
 
   it("has exactly one image: the atmosphere image; no <img> inside the cards", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const imgs = container.querySelectorAll("img");
     expect(imgs).toHaveLength(1);
     const wrapper = container.querySelector('[data-landing-image="treatments"]')!;
@@ -79,7 +80,7 @@ describe("TreatmentMenuSection — structure", () => {
   });
 
   it("renders a tablist with one tab per category, first selected by default; no filter buttons", () => {
-    render(<TreatmentMenuSection />);
+    renderWithLang(<TreatmentMenuSection />, "he");
     const tabs = within(screen.getByRole("tablist", { name: "קטגוריות טיפולים" })).getAllByRole("tab");
     expect(tabs).toHaveLength(TREATMENT_MENU.length);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
@@ -89,7 +90,7 @@ describe("TreatmentMenuSection — structure", () => {
   });
 
   it("renders every category panel in the DOM, with a <ul data-treatment-cards> of <li data-treatment-card>", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const lists = container.querySelectorAll("ul[data-treatment-cards]");
     expect(lists).toHaveLength(TREATMENT_MENU.length);
     TREATMENT_MENU.forEach((category, i) => {
@@ -99,7 +100,7 @@ describe("TreatmentMenuSection — structure", () => {
   });
 
   it("has no prices anywhere in the DOM (₪, ש\"ח, מחיר)", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const text = container.textContent ?? "";
     expect(text).not.toContain("₪");
     expect(text).not.toContain('ש"ח');
@@ -108,7 +109,7 @@ describe("TreatmentMenuSection — structure", () => {
   });
 
   it("uses light-band text tokens only and no physical direction classes (indicator anchor excepted)", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const clone = container.querySelector("section#treatments")!.cloneNode(true) as HTMLElement;
     // החריג המתועד היחיד: עוגן הסמן (left-0 + origin-left), נמדד ב-offsetLeft.
     clone.querySelectorAll("[data-treatment-indicator]").forEach((el) => el.remove());
@@ -121,7 +122,7 @@ describe("TreatmentMenuSection — structure", () => {
 
 describe("TreatmentMenuSection — active category and panels", () => {
   it("shows every treatment of the active category as a button inside the visible panel", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const panel = screen.getByRole("tabpanel");
     expect(panel).toBe(panelOf(firstCategory.id, container));
     const buttons = within(panel).getAllByRole("button");
@@ -134,7 +135,7 @@ describe("TreatmentMenuSection — active category and panels", () => {
   });
 
   it("hides inactive panels from assistive tech and focus (aria-hidden + inert)", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const active = panelOf(firstCategory.id, container);
     expect(active).toHaveAttribute("aria-hidden", "false");
     expect(active).not.toHaveAttribute("inert");
@@ -153,7 +154,7 @@ describe("TreatmentMenuSection — active category and panels", () => {
 
   it("switching category shows the new treatments and hides (inert/aria-hidden) the previous ones", async () => {
     const user = setup();
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
 
     await user.click(screen.getByRole("tab", { name: secondCategory.title }));
 
@@ -179,7 +180,7 @@ describe("TreatmentMenuSection — active category and panels", () => {
 
   it("reaches every treatment by selecting its category", async () => {
     const user = setup();
-    render(<TreatmentMenuSection />);
+    renderWithLang(<TreatmentMenuSection />, "he");
     for (const category of TREATMENT_MENU) {
       await user.click(screen.getByRole("tab", { name: category.title }));
       const buttons = within(screen.getByRole("tabpanel")).getAllByRole("button");
@@ -188,12 +189,12 @@ describe("TreatmentMenuSection — active category and panels", () => {
   });
 
   it("keeps cards free of descriptions (they live in the dialog only)", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     expect(container.textContent ?? "").not.toContain(firstCategory.items[0].description);
   });
 
   it("shows the Latin device name inside a <bdi> on the card", () => {
-    const { container } = render(<TreatmentMenuSection />);
+    const { container } = renderWithLang(<TreatmentMenuSection />, "he");
     const panel = panelOf(firstCategory.id, container);
     const bdiText = [...panel.querySelectorAll("bdi")].map((b) => b.textContent);
     for (const item of firstCategory.items) {
@@ -205,7 +206,7 @@ describe("TreatmentMenuSection — active category and panels", () => {
 describe("TreatmentMenuSection — detail dialog", () => {
   it("opens one dialog with the full description and closes it with Escape, restoring focus to the card", async () => {
     const user = setup();
-    render(<TreatmentMenuSection />);
+    renderWithLang(<TreatmentMenuSection />, "he");
     const item = firstCategory.items[0];
     const card = within(screen.getByRole("tabpanel"))
       .getAllByRole("button")
@@ -226,7 +227,7 @@ describe("TreatmentMenuSection — detail dialog", () => {
 
   it("every TREATMENT_MENU item opens in the dialog with its full description", async () => {
     const user = setup();
-    render(<TreatmentMenuSection />);
+    renderWithLang(<TreatmentMenuSection />, "he");
     for (const category of TREATMENT_MENU) {
       await user.click(screen.getByRole("tab", { name: category.title }));
       for (const item of category.items) {

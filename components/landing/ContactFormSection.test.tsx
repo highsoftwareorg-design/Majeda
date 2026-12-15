@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContactFormSection } from "./ContactFormSection";
 import { submitContactForm } from "@/lib/actions/contact";
 import { CLINIC_WHATSAPP_URL } from "@/lib/whatsapp/template-definitions";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 
 vi.mock("@/lib/actions/contact", () => ({
   submitContactForm: vi.fn(),
@@ -20,7 +21,7 @@ describe("ContactFormSection", () => {
   });
 
   it("אין תיבת הסכמה (checkbox) בטופס — לא נשארו שרידים של הסכמה לשיווק", () => {
-    const { container } = render(<ContactFormSection treatments={treatments} />);
+    const { container } = renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(container.querySelector('input[type="checkbox"]')).toBeNull();
     expect(container.querySelector('[name="marketingConsent"]')).toBeNull();
@@ -29,7 +30,7 @@ describe("ContactFormSection", () => {
 
   it("המטען שנשלח לשרת אינו כולל marketingConsent", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
     await user.click(screen.getByRole("button", { name: "שליחת פרטים" }));
@@ -50,7 +51,7 @@ describe("ContactFormSection", () => {
       fallback: true,
     });
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
     await user.click(screen.getByRole("button", { name: "שליחת פרטים" }));
@@ -73,7 +74,7 @@ describe("ContactFormSection", () => {
   it("ok:false בלי fallback — הודעה בלבד, ללא קישור WhatsApp", async () => {
     submitContactFormMock.mockResolvedValue({ ok: false, message: "יותר מדי ניסיונות." });
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
     await user.click(screen.getByRole("button", { name: "שליחת פרטים" }));
@@ -87,7 +88,7 @@ describe("ContactFormSection", () => {
       .mockResolvedValueOnce({ ok: false, message: "כשל זמני.", fallback: true })
       .mockResolvedValueOnce({ ok: true });
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
     await user.click(screen.getByRole("button", { name: "שליחת פרטים" }));
@@ -102,7 +103,7 @@ describe("ContactFormSection", () => {
   it("RTL: הטופס dir=rtl, הטלפון ltr מיושר ל-end, ואזור הקישור נגיש למגע (min-h-11)", async () => {
     submitContactFormMock.mockResolvedValue({ ok: false, message: "כשל.", fallback: true });
     const user = userEvent.setup();
-    const { container } = render(<ContactFormSection treatments={treatments} />);
+    const { container } = renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     expect(container.querySelector("form")).toHaveAttribute("dir", "rtl");
     const phone = screen.getByLabelText(/טלפון/);
     expect(phone).toHaveAttribute("dir", "ltr");
@@ -117,7 +118,7 @@ describe("ContactFormSection", () => {
 
   it("שליחה עם טלפון לא תקין מציגה שגיאת ולידציה וחוסמת שליחה", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
 
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "12345");
@@ -132,7 +133,7 @@ describe("ContactFormSection", () => {
 
   it("טופס תקין עם שם וטלפון תקינים עובר ולידציה ומציג הודעת הצלחה", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
 
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
@@ -152,7 +153,7 @@ describe("ContactFormSection", () => {
       message: "אירעה שגיאה בשליחת הפרטים. נא לנסות שוב מאוחר יותר.",
     });
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
 
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");
@@ -165,7 +166,7 @@ describe("ContactFormSection", () => {
   });
 
   it("שדה honeypot נסתר: לא נגיש, מחוץ לזרימת הטאבים, ללא תווית, וריק כברירת מחדל", () => {
-    const { container } = render(<ContactFormSection treatments={treatments} />);
+    const { container } = renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     const honeypot = container.querySelector('input[name="website"]');
 
     expect(honeypot).not.toBeNull();
@@ -178,7 +179,7 @@ describe("ContactFormSection", () => {
 
   it("נשלח לשרת עם השדה website ריק כברירת מחדל", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
 
     await user.type(screen.getByLabelText(/שם מלא/), "דנה כהן");
     await user.type(screen.getByLabelText(/טלפון/), "0501234567");

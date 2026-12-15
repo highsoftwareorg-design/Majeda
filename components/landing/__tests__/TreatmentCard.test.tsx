@@ -7,7 +7,8 @@
 import fs from "fs";
 import path from "path";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import { TreatmentCard } from "@/components/landing/TreatmentCard";
 import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
@@ -19,10 +20,11 @@ const CATEGORY = TREATMENT_MENU[0];
 const ITEM = CATEGORY.items.find((i) => i.device) ?? CATEGORY.items[0];
 
 function renderCard(onSelect = vi.fn()) {
-  render(
+  renderWithLang(
     <ul>
       <TreatmentCard item={ITEM} category={CATEGORY} onSelect={onSelect} />
     </ul>,
+    "he",
   );
   return screen.getByRole("button");
 }

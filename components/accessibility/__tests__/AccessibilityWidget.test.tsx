@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, within, cleanup } from "@testing-library/react";
+import { screen, within, cleanup } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { AccessibilityWidget } from "@/components/accessibility/AccessibilityWidget";
@@ -29,11 +30,12 @@ afterEach(() => {
 
 function renderWidget() {
   const user = userEvent.setup();
-  render(
+  renderWithLang(
     <main dir="rtl" lang="he">
       <a href="#x">קישור בדף</a>
       <AccessibilityWidget />
     </main>,
+    "he",
   );
   const trigger = screen.getByRole("button", { name: "פתיחת תפריט נגישות" });
   return { user, trigger };
@@ -212,10 +214,11 @@ describe("AccessibilityWidget — options", () => {
 
 describe("AccessibilityWidget — axe", () => {
   it("has no axe violations with the panel closed", async () => {
-    const { container } = render(
+    const { container } = renderWithLang(
       <main dir="rtl" lang="he">
         <AccessibilityWidget />
       </main>,
+      "he",
     );
     expect(await axe(container)).toHaveNoViolations();
   });

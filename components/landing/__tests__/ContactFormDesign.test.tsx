@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContactFormSection } from "@/components/landing/ContactFormSection";
 import { submitContactForm } from "@/lib/actions/contact";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 
 /**
  * משימה 2.15 — בדיקות משלימות (tester) לעיצוב המחודש של טופס השארת הפרטים:
@@ -27,7 +28,7 @@ const submit = () => screen.getByRole("button", { name: "שליחת פרטים" 
 describe("ContactFormSection — validation a11y (2.15)", () => {
   it("invalid Israeli phone: error text, aria-invalid=true and aria-describedby → error element", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     const phone = screen.getByLabelText(/טלפון/);
     expect(phone).toHaveAttribute("aria-invalid", "false");
@@ -52,7 +53,7 @@ describe("ContactFormSection — validation a11y (2.15)", () => {
 
   it("required fields: empty submit shows both required errors, linked via aria-describedby", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.click(submit());
 
     const name = screen.getByLabelText(/שם מלא/);
@@ -72,7 +73,7 @@ describe("ContactFormSection — validation a11y (2.15)", () => {
 
   it("valid Israeli formats (+972 / spaces-dashes) pass client validation", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     await user.type(screen.getByLabelText(/טלפון/), "+972-50-000-0000");
     await user.click(submit());
@@ -81,7 +82,7 @@ describe("ContactFormSection — validation a11y (2.15)", () => {
   });
 
   it("fields keep names/types/placeholders; phone is dir=ltr type=tel; inputs use 17px token class", () => {
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     const name = screen.getByLabelText(/שם מלא/);
     const phone = screen.getByLabelText(/טלפון/);
     expect(name).toHaveAttribute("name", "name");
@@ -107,7 +108,7 @@ describe("ContactFormSection — submit pending state (2.15)", () => {
     let resolve!: (v: { ok: true }) => void;
     mock.mockImplementation(() => new Promise((r) => (resolve = r)));
     const user = userEvent.setup();
-    const { container } = render(<ContactFormSection treatments={treatments} />);
+    const { container } = renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     await user.type(screen.getByLabelText(/טלפון/), "0500000000");
     await user.click(submit());
@@ -133,7 +134,7 @@ describe("ContactFormSection — submit pending state (2.15)", () => {
 describe("ContactFormSection — success / error states (2.15)", () => {
   it("success: role=status, success-light tokens, exact text, fields reset", async () => {
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     await user.type(screen.getByLabelText(/טלפון/), "0500000000");
     await user.click(submit());
@@ -154,7 +155,7 @@ describe("ContactFormSection — success / error states (2.15)", () => {
   it("server error: role=alert, error-light tokens, server message shown", async () => {
     mock.mockResolvedValue({ ok: false, message: "הודעת שגיאה מהשרת" });
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     await user.type(screen.getByLabelText(/טלפון/), "0500000000");
     await user.click(submit());
@@ -173,7 +174,7 @@ describe("ContactFormSection — success / error states (2.15)", () => {
   it("thrown error: generic Hebrew error message (unchanged text)", async () => {
     mock.mockRejectedValue(new Error("network"));
     const user = userEvent.setup();
-    render(<ContactFormSection treatments={treatments} />);
+    renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.type(screen.getByLabelText(/שם מלא/), "בדיקה");
     await user.type(screen.getByLabelText(/טלפון/), "0500000000");
     await user.click(submit());
@@ -185,7 +186,7 @@ describe("ContactFormSection — success / error states (2.15)", () => {
 
   it("required asterisks and field errors use error-light (not text-destructive)", async () => {
     const user = userEvent.setup();
-    const { container } = render(<ContactFormSection treatments={treatments} />);
+    const { container } = renderWithLang(<ContactFormSection treatments={treatments} />, "he");
     await user.click(submit());
     await screen.findByText("נא להזין שם מלא");
     expect(container.querySelector(".text-destructive")).toBeNull();

@@ -25,6 +25,7 @@ import { getClientIp } from "@/lib/consent/audit-ip";
 import { buildLeadTemplateValues } from "@/lib/leads/lead-message-values";
 import { sendLeadToOwner } from "@/lib/leads/send-lead-to-owner";
 import { createRateLimiter } from "@/lib/security/rate-limit";
+import { contactHe } from "@/lib/i18n/he/contact";
 import {
   validateContactForm,
   isContactFormValid,
@@ -33,15 +34,21 @@ import {
   type ContactFormValues,
 } from "@/lib/validations/contact";
 
+/**
+ * קוד הכשל (משימה 25.9): מאפשר ללקוח להציג הודעה בשפת הגולשת בלי לפענח עברית.
+ * `message` העברי נשאר כמו קודם (התאימות לאחור). `code` אופציונלי בטיפוס כדי שמוקים
+ * קיימים (בבדיקות הטופס) שנבנים ללא שדה זה ימשיכו לעבור tsc; השרת תמיד מחזיר אותו בכשל.
+ */
+export type ContactSubmitErrorCode = "validation" | "rate_limited" | "send_failed";
+
 export type SubmitContactFormResult =
   | { ok: true }
-  | { ok: false; message: string; fallback?: boolean };
+  | { ok: false; code?: ContactSubmitErrorCode; message: string; fallback?: boolean };
 
-const VALIDATION_MESSAGE = "נא לתקן את השדות המסומנים ולנסות שוב.";
-const RATE_LIMIT_MESSAGE = "נשלחו יותר מדי בקשות. נא לנסות שוב מאוחר יותר.";
+const VALIDATION_MESSAGE = contactHe.errors.formValidation;
+const RATE_LIMIT_MESSAGE = contactHe.errors.rateLimited;
 /** הודעת כשל גלויה לגולשת, עם הפניה לפנייה ישירה ב-WhatsApp (הקישור מוצג בטופס). */
-const SEND_FAILED_MESSAGE =
-  "אירעה שגיאה בשליחת הפרטים. נא לפנות אלינו ישירות דרך WhatsApp.";
+const SEND_FAILED_MESSAGE = contactHe.errors.sendFailed;
 
 /** 5 בקשות תקינות ל-10 דקות לכל IP (best-effort; מונה נפרד לכל מופע). */
 const contactRateLimiter = createRateLimiter({
@@ -68,17 +75,17 @@ export async function submitContactForm(
 
   const values = normalizeContactFormValues(input);
   if (!values) {
-    return { ok: false, message: VALIDATION_MESSAGE };
+    return { ok: false, code: "validation", message: VALIDATION_MESSAGE };
   }
 
   const errors = validateContactForm(values);
   if (!isContactFormValid(errors)) {
-    return { ok: false, message: VALIDATION_MESSAGE };
+    return { ok: false, code: "validation", message: VALIDATION_MESSAGE };
   }
 
   const ip = await readClientIp();
   if (ip !== null && !contactRateLimiter.hit(ip)) {
-    return { ok: false, message: RATE_LIMIT_MESSAGE };
+    return { ok: false, code: "rate_limited", message: RATE_LIMIT_MESSAGE };
   }
 
   try {
@@ -99,13 +106,13 @@ export async function submitContactForm(
     // בפיתוח ובבדיקות מחזירים הצלחה, כדי לא לחסום עבודה מקומית.
     if (result.reason === "mock_mode") {
       return process.env.NODE_ENV === "production"
-        ? { ok: false, message: SEND_FAILED_MESSAGE, fallback: true }
+        ? { ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true }
         : { ok: true };
     }
 
-    return { ok: false, message: SEND_FAILED_MESSAGE, fallback: true };
+    return { ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true };
   } catch {
     // השולח אמור לא לזרוק; רשת ביטחון כדי שלא תגיע שגיאה גולמית לקליינט
-    return { ok: false, message: SEND_FAILED_MESSAGE, fallback: true };
+    return { ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true };
   }
 }

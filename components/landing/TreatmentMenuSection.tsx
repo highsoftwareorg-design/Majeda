@@ -12,8 +12,9 @@
  * (אחרי המעבר) עם `aria-hidden` ו-`inert`. כך גובה האזור נקבע לפי הפאנל הגבוה ביותר והוא אינו
  * קופץ בין קטגוריות (layout shift = 0). קטגוריה קצרה משאירה מרווח ריק (ראו OPEN-20.4 ב-PLAN.md).
  *
- * מצב הדיאלוג: הפריט והקטגוריה שנבחרו נשמרים ב-state גם בסגירה, כדי שאנימציית היציאה של
- * הדיאלוג תרוץ (הדיאלוג מחזיר null כשאין פריט). החזרת הפוקוס: `returnFocusRef` מצביע לכרטיס
+ * מצב הדיאלוג: מזהי הקטגוריה והפריט שנבחרו (לא האובייקטים המתורגמים) נשמרים ב-state גם בסגירה,
+ * והפריט/הקטגוריה נפתרים מ-`getLocalizedMenu(lang)` בכל רינדור (שינוי שפה בזמן פתיחה מתעדכן).
+ * כך אנימציית היציאה של הדיאלוג תרוץ (הדיאלוג מחזיר null כשאין פריט). החזרת הפוקוס: `returnFocusRef` מצביע לכרטיס
  * שפתח את הדיאלוג (ה-refs של הכרטיסים נאספים ב-`cardRefs`).
  *
  * עיצוב: רצועה בהירה (champagne-wash, `data-band="light"`), כותרת
@@ -25,12 +26,12 @@
 
 import { useRef, useState } from "react";
 import Image from "next/image";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { getLocalizedMenu } from "@/lib/i18n/treatment-menu";
+import { useDictionary, useLanguage } from "@/lib/i18n/use-language";
 import { SECTION_IMAGES } from "@/lib/landing/section-images";
-import {
-  TREATMENT_MENU,
-  type TreatmentMenuCategory,
-  type TreatmentMenuItem,
-} from "@/lib/landing/treatment-menu";
+import type { TreatmentMenuCategory, TreatmentMenuItem } from "@/lib/landing/treatment-menu";
 import { Tabs } from "radix-ui";
 import { TreatmentCategoryTabs } from "@/components/landing/TreatmentCategoryTabs";
 import { TreatmentCard } from "@/components/landing/TreatmentCard";
@@ -39,16 +40,26 @@ import { cn } from "@/lib/utils";
 
 type CategoryRef = Pick<TreatmentMenuCategory, "id" | "title">;
 
+/** מזהים בלבד (לא snapshot מתורגם): הפריט נפתר מ-`getLocalizedMenu(lang)` בכל רינדור. */
 interface SelectedTreatment {
-  item: TreatmentMenuItem;
-  category: CategoryRef;
+  categoryId: string;
+  itemName: string;
 }
 
+const LANDING = { ar: landingAr, he: landingHe };
+
 export function TreatmentMenuSection() {
-  const [activeCategoryId, setActiveCategoryId] = useState(TREATMENT_MENU[0].id);
+  // משימה 25.8: הכותרות והטקסטים מהמילון, והתפריט המתורגם (title/description בלבד) לפי השפה הפעילה.
+  const lang = useLanguage();
+  const menu = getLocalizedMenu(lang);
+  const copy = useDictionary(LANDING).treatments;
+  const [activeCategoryId, setActiveCategoryId] = useState(menu[0].id);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  // נשמר גם בסגירה, כדי שאנימציית היציאה של הדיאלוג תרוץ.
+  // נשמר גם בסגירה (המזהים בלבד), כדי שאנימציית היציאה של הדיאלוג תרוץ.
   const [selected, setSelected] = useState<SelectedTreatment | null>(null);
+  // פתרון המזהים מהתפריט של השפה הפעילה ברינדור: שינוי שפה בזמן פתיחת הדיאלוג מתעדכן מיד.
+  const selectedCategory = menu.find((c) => c.id === selected?.categoryId) ?? null;
+  const selectedItem = selectedCategory?.items.find((i) => i.name === selected?.itemName) ?? null;
 
   // הכרטיס שפתח את הדיאלוג (להחזרת פוקוס) ומפת כל הכרטיסים לפי מפתח.
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -56,7 +67,7 @@ export function TreatmentMenuSection() {
 
   function handleSelect(item: TreatmentMenuItem, category: CategoryRef) {
     returnFocusRef.current = cardRefs.current.get(cardKey(category.id, item.name)) ?? null;
-    setSelected({ item, category });
+    setSelected({ categoryId: category.id, itemName: item.name });
     setIsDialogOpen(true);
   }
 
@@ -78,12 +89,11 @@ export function TreatmentMenuSection() {
               id="treatments-heading"
               className="measure-heading font-heading text-h2 font-medium text-charcoal"
             >
-              הטיפולים <em className="italic">שלנו</em>
+              {copy.headingLead} <em className="italic">{copy.headingEmphasis}</em>
             </h2>
             <span aria-hidden="true" className="rule-gilded" />
             <p data-reveal="text" className="measure-prose text-body text-taupe">
-              בחרו תחום כדי לגלות את הטיפולים והמכשירים שלנו, ולחצו על כרטיס לפרטים נוספים.
-              לקביעת תור או להתאמה אישית, נשמח שתפנו אלינו.
+              {copy.intro}
             </p>
           </header>
 
@@ -95,7 +105,7 @@ export function TreatmentMenuSection() {
             <div data-landing-parallax className="absolute inset-0">
               <Image
                 src={SECTION_IMAGES.treatments.src}
-                alt={SECTION_IMAGES.treatments.alt}
+                alt={copy.imageAlt}
                 fill
                 sizes="(min-width: 1280px) 640px, (min-width: 1024px) 55vw, 100vw"
                 className="object-cover"
@@ -105,13 +115,13 @@ export function TreatmentMenuSection() {
         </div>
 
         <TreatmentCategoryTabs
-          categories={TREATMENT_MENU}
+          categories={menu}
           value={activeCategoryId}
           onValueChange={setActiveCategoryId}
         >
           {/* כל הפאנלים באותו תא גריד: הגובה נקבע לפי הגבוה ביותר, ללא קפיצה במעבר. */}
           <div className="grid w-full pt-8">
-            {TREATMENT_MENU.map((category) => {
+            {menu.map((category) => {
               const isActive = category.id === activeCategoryId;
               return (
                 <Tabs.Content
@@ -155,8 +165,8 @@ export function TreatmentMenuSection() {
       <TreatmentDetailDialog
         open={isDialogOpen}
         onOpenChange={setIsDialogOpen}
-        item={selected?.item ?? null}
-        category={selected?.category ?? null}
+        item={selectedItem}
+        category={selectedCategory}
         returnFocusRef={returnFocusRef}
       />
     </section>

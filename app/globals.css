@@ -136,3 +136,9 @@
     @apply font-heading;
   }
 }
+
+/* משימה 25.3 — הסתרה זמנית של תוכן העמודים הציבוריים כשהסקריפט ב-head זיהה עברית בעוגייה,
+   עד שה-PublicI18nShell מסנכרן את השפה אחרי ה-hydration (מניעת הבהוב שפה שגויה). */
+html[data-lang-pending] [data-i18n-root] {
+  visibility: hidden;
+}

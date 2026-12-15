@@ -1,16 +1,16 @@
+"use client";
+
 import { Fragment } from "react";
 import Image from "next/image";
 import { Logo } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
+import { LanguageSwitch } from "@/components/i18n/LanguageSwitch";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary } from "@/lib/i18n/use-language";
 import { HERO_CONTENT, HERO_IMAGE } from "@/lib/landing/hero-content";
 
-/**
- * הכותרת מפוצלת למילים; כל מילה עטופה ב-<span data-hero-word> (משימה 22.21), והמילה האחרונה
- * נטויה ב-em. הרווחים בין המילים הם טקסט אמיתי (" ") מחוץ לספאנים, כך ש-textContent של ה-h1
- * זהה ל-HERO_CONTENT.title ושם הנגישות לא משתנה.
- */
-const HERO_TITLE_WORDS = HERO_CONTENT.title.split(" ");
-const HERO_TITLE_LAST_INDEX = HERO_TITLE_WORDS.length - 1;
+const LANDING = { ar: landingAr, he: landingHe };
 
 /**
  * אזור הפתיחה (Hero) של דף הנחיתה.
@@ -54,6 +54,13 @@ const HERO_TITLE_LAST_INDEX = HERO_TITLE_WORDS.length - 1;
  * ובטקסט — אלמנטים שונים, ולכן אין התנגשות transform.
  */
 export function Hero() {
+  const copy = useDictionary(LANDING).hero;
+  // הכותרת מפוצלת למילים; כל מילה עטופה ב-<span data-hero-word> (משימה 22.21), והמילה האחרונה
+  // נטויה ב-em. הרווחים בין המילים הם טקסט אמיתי (" ") מחוץ לספאנים, כך ש-textContent של ה-h1
+  // זהה ל-copy.title ושם הנגישות לא משתנה.
+  const titleWords = copy.title.split(" ");
+  const titleLastIndex = titleWords.length - 1;
+
   return (
     <section
       data-hero
@@ -62,6 +69,10 @@ export function Hero() {
       aria-labelledby="hero-title"
       className="relative isolate flex min-h-[85svh] w-full items-center overflow-hidden border-b border-hairline-dark bg-ink-glow px-gutter py-section"
     >
+      {/* משימה 25.5: בר עליון קטן מיושר ל-end (מחוץ לגריד, כך שהלוגו/CTA לא זזים). */}
+      <div data-hero-top-bar className="absolute inset-x-0 top-0 z-10 flex justify-end px-gutter pt-4">
+        <LanguageSwitch />
+      </div>
       <div className="mx-auto grid w-full max-w-landing items-center justify-items-center gap-stack lg:grid-cols-[1.15fr_0.85fr] lg:gap-grid">
         {/* עוטף הלוגו — בדסקטופ עובר לצד הסיום (שמאל ב-RTL). בלי מסגרת/זכוכית: הלוגו (גרסה שקופה,
             סימן זהב+לבן בלבד) יושב ישירות על ה-scrim. ראו ניגודיות בכותרת הקובץ. */}
@@ -76,13 +87,13 @@ export function Hero() {
           <h1
             id="hero-title"
             data-hero-title
-            className="measure-heading font-heading text-display font-medium text-gold-pale"
+            className="measure-heading break-words font-heading text-display font-medium text-gold-pale"
           >
-            {HERO_TITLE_WORDS.map((word, index) => (
+            {titleWords.map((word, index) => (
               <Fragment key={index}>
                 {index > 0 ? " " : null}
                 <span data-hero-word className="inline-block">
-                  {index === HERO_TITLE_LAST_INDEX ? <em className="italic">{word}</em> : word}
+                  {index === titleLastIndex ? <em className="italic">{word}</em> : word}
                 </span>
               </Fragment>
             ))}
@@ -92,17 +103,17 @@ export function Hero() {
             data-hero-promise
             className="measure-prose text-lead text-champagne"
           >
-            {HERO_CONTENT.promise}
+            {copy.promise}
           </p>
           <Button
             asChild
             size="lg"
             data-hero-cta
-            className="mt-2 h-12 min-w-44 bg-gold px-8 text-ink shadow-glow duration-(--duration-quick) ease-luxe hover:bg-gold-light focus-visible:ring-3 focus-visible:ring-gold-light focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+            className="mt-2 h-12 min-h-12 min-w-44 max-w-full whitespace-normal bg-gold px-8 text-ink shadow-glow duration-(--duration-quick) ease-luxe hover:bg-gold-light focus-visible:ring-3 focus-visible:ring-gold-light focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
           >
             <a href={HERO_CONTENT.ctaHref} className="inline-flex items-center gap-2">
               {/* גודל הגופן על span פנימי: cn מפרש text-body כצבע ומוחק את text-ink אם שניהם באותו className */}
-              <span className="text-body font-semibold">{HERO_CONTENT.ctaLabel}</span>
+              <span className="text-body font-semibold">{copy.ctaLabel}</span>
               {/* חץ גלילה לעוגן (#booking) — קישוט בלבד */}
               <span aria-hidden="true" className="text-body font-semibold">↓</span>
             </a>
@@ -116,7 +127,7 @@ export function Hero() {
         <div data-landing-parallax className="absolute inset-0">
           <Image
             src={HERO_IMAGE.src}
-            alt={HERO_IMAGE.alt}
+            alt={copy.imageAlt}
             fill
             priority
             fetchPriority="high"

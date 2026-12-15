@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import { TreatmentCard } from "@/components/landing/TreatmentCard";
 import { TreatmentDetailDialog } from "@/components/landing/TreatmentDetailDialog";
@@ -105,14 +106,15 @@ afterEach(() => {
 
 describe("TreatmentDetailDialog — rendering", () => {
   it("renders nothing when there is no item/category", () => {
-    render(
+    renderWithLang(
       <TreatmentDetailDialog open onOpenChange={() => {}} item={null} category={null} />,
+      "he",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("is closed until a card is clicked", () => {
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
@@ -120,7 +122,7 @@ describe("TreatmentDetailDialog — rendering", () => {
 describe("TreatmentDetailDialog — opened from a card", () => {
   it("opens a dialog labelled by the treatment name and described by the full description", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
 
     const dialog = screen.getByRole("dialog");
@@ -135,7 +137,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("is modal: aria-modal=true and the rest of the page is hidden from assistive tech", async () => {
     const user = setup();
-    const { container } = render(<Harness />);
+    const { container } = renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
 
     expect(screen.getByRole("dialog")).toHaveAttribute("aria-modal", "true");
@@ -146,7 +148,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("sets dir=rtl and lang=he on the portalled content, with the category as eyebrow", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAttribute("dir", "rtl");
@@ -156,7 +158,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("shows the device inside a <bdi>", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const dialog = screen.getByRole("dialog");
     const bdi = dialog.querySelector("bdi");
@@ -166,7 +168,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("renders no device eyebrow (no <bdi>, no empty paragraph) when the item has no device", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_NO_DEVICE));
     const dialog = screen.getByRole("dialog", { name: ITEM_NO_DEVICE.name });
     expect(dialog.querySelectorAll("bdi")).toHaveLength(0);
@@ -175,7 +177,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("has a booking CTA link to #booking with a 44px touch target", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const cta = within(screen.getByRole("dialog")).getByRole("link", { name: "לקביעת תור" });
     expect(cta).toHaveAttribute("href", "#booking");
@@ -184,7 +186,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("has a labelled close button with a 44px target", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const close = within(screen.getByRole("dialog")).getByRole("button", { name: "סגירה" });
     expect(close).toHaveAttribute("aria-label", "סגירה");
@@ -193,7 +195,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 
   it("uses no physical direction classes on its own markup", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const physical = /(^|\s)(?:[a-z0-9-]+:)*(?:ml|mr|pl|pr|left|right|text-left|text-right)-/;
     screen
@@ -206,7 +208,7 @@ describe("TreatmentDetailDialog — opened from a card", () => {
 describe("TreatmentDetailDialog — closing and focus", () => {
   it("Escape closes the dialog and returns focus to the opening card", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const card = cardButton(ITEM_WITH_DEVICE);
     await user.click(card);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -219,7 +221,7 @@ describe("TreatmentDetailDialog — closing and focus", () => {
 
   it("the close button closes the dialog and returns focus to the opening card", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const card = cardButton(ITEM_NO_DEVICE);
     await user.click(card);
 
@@ -231,7 +233,7 @@ describe("TreatmentDetailDialog — closing and focus", () => {
 
   it("clicking the overlay closes the dialog and returns focus to the opening card", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const card = cardButton(ITEM_WITH_DEVICE);
     await user.click(card);
 
@@ -245,7 +247,7 @@ describe("TreatmentDetailDialog — closing and focus", () => {
 
   it("returns focus to the right card when several cards exist", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const second = cardButton(ITEM_NO_DEVICE);
     await user.click(second);
     await user.keyboard("{Escape}");
@@ -256,7 +258,7 @@ describe("TreatmentDetailDialog — closing and focus", () => {
 
   it("traps focus: Tab and Shift+Tab stay inside the dialog", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     const dialog = screen.getByRole("dialog");
 
@@ -274,7 +276,7 @@ describe("TreatmentDetailDialog — closing and focus", () => {
 describe("TreatmentDetailDialog — CTA", () => {
   it("closes the dialog, scrolls #booking into view, updates the hash and does not return focus to the card", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const card = cardButton(ITEM_WITH_DEVICE);
     await user.click(card);
 
@@ -304,7 +306,7 @@ describe("TreatmentDetailDialog — CTA", () => {
       dispatchEvent: vi.fn(),
     })) as unknown as typeof window.matchMedia;
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     await user.click(within(screen.getByRole("dialog")).getByRole("link", { name: "לקביעת תור" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -315,7 +317,7 @@ describe("TreatmentDetailDialog — CTA", () => {
 
   it("a normal close after a CTA close returns focus to the card again (CTA flag is reset)", async () => {
     const user = setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     await user.click(cardButton(ITEM_WITH_DEVICE));
     await user.click(within(screen.getByRole("dialog")).getByRole("link", { name: "לקביעת תור" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -333,7 +335,7 @@ describe("TreatmentDetailDialog — every TREATMENT_MENU item", () => {
     const user = setup();
     for (const category of TREATMENT_MENU) {
       for (const item of category.items) {
-        const { unmount } = render(<Harness items={[item]} />);
+        const { unmount } = renderWithLang(<Harness items={[item]} />, "he");
         await user.click(cardButton(item));
         const dialog = screen.getByRole("dialog", { name: item.name });
         const desc = document.getElementById(dialog.getAttribute("aria-describedby")!);

@@ -15,8 +15,8 @@
  *   דרך `overlayClassName` (תוספת ל-`DialogContent`).
  * - אנימציות כניסה/יציאה של tw-animate-css (transform/opacity); `motion-reduce` = ללא אנימציה.
  *
- * RTL: התוכן מוצג בפורטל מחוץ ל-`<main dir="rtl">`, ולכן `dir="rtl"` ו-`lang="he"` מוגדרים
- * מפורשות על `DialogContent`. כל המיקום והריפוד בעזרת מאפיינים לוגיים (`ps-/pe-/start/end`).
+ * RTL: התוכן מוצג בפורטל מחוץ ל-`<main dir="rtl">`, ולכן `dir="rtl"` ו-`lang` (לפי השפה הפעילה,
+ * משימה 25.8) מוגדרים מפורשות על `DialogContent`. שתי השפות RTL. כל המיקום והריפוד בעזרת מאפיינים לוגיים (`ps-/pe-/start/end`).
  *
  * החזרת פוקוס: Radix מחזיר פוקוס רק ל-`triggerRef` של `DialogTrigger`, ואין כאן `DialogTrigger`.
  * לכן `onCloseAutoFocus` מבטל את ברירת המחדל ומחזיר את הפוקוס ל-`returnFocusRef` (הכרטיס שפתח).
@@ -41,8 +41,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary, useLanguage } from "@/lib/i18n/use-language";
 import type { TreatmentMenuCategory, TreatmentMenuItem } from "@/lib/landing/treatment-menu";
 import { cn } from "@/lib/utils";
+
+const LANDING = { ar: landingAr, he: landingHe };
 
 const BOOKING_TARGET_ID = "booking";
 const BOOKING_FALLBACK_ID = "contact-form";
@@ -108,6 +113,9 @@ export function TreatmentDetailDialog({
   category,
   returnFocusRef,
 }: TreatmentDetailDialogProps) {
+  // משימה 25.8: השפה הפעילה והטקסטים (סגירה, CTA) מהמילון. נקראים לפני ה-early return.
+  const lang = useLanguage();
+  const copy = useDictionary(LANDING).treatments;
   // מסלול ה-CTA: נשמר בין לחיצת הקישור לבין onCloseAutoFocus (שנקרא אחרי שהתוכן הוסר).
   // נשמר ב-ref של הרכיב כדי שלא יגרום לרינדור מחדש.
   const ctaPathRef = useRef(false);
@@ -142,8 +150,9 @@ export function TreatmentDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         dir="rtl"
-        lang="he"
+        lang={lang}
         aria-modal="true"
+        closeLabel={copy.dialogCloseLabel}
         onCloseAutoFocus={handleCloseAutoFocus}
         overlayClassName={cn(
           "bg-ink/50",
@@ -170,9 +179,9 @@ export function TreatmentDetailDialog({
         />
 
         <DialogHeader>
-          <p className="text-caption font-bold tracking-[0.12em] text-gold-deep">{category.title}</p>
+          <p className="text-caption font-bold tracking-(--type-label-tracking) text-gold-deep">{category.title}</p>
           {item.device ? (
-            <p className="text-caption font-bold tracking-[0.08em] text-taupe">
+            <p className="text-caption font-bold tracking-(--type-label-tracking-sm) text-taupe">
               <bdi>{item.device}</bdi>
             </p>
           ) : null}
@@ -194,7 +203,7 @@ export function TreatmentDetailDialog({
               "sm:w-auto",
             )}
           >
-            לקביעת תור
+            {copy.dialogCta}
           </a>
         </DialogFooter>
       </DialogContent>

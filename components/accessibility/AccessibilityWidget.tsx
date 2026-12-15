@@ -2,6 +2,7 @@
 
 import { useId, useState, type ComponentType, type SVGProps } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Dialog, Toggle } from "radix-ui";
 import {
   Check,
@@ -27,6 +28,11 @@ import {
   type A11yPrefs,
   type A11yToggleKey,
 } from "@/lib/a11y/preferences";
+import { ar } from "@/lib/i18n/ar";
+import { he } from "@/lib/i18n/he";
+import { NON_PUBLIC_LANG } from "@/lib/i18n/language-store";
+import { useLanguage } from "@/lib/i18n/use-language";
+import { isPublicI18nPath, langAttrs, type Lang, type WidgetDict } from "@/lib/i18n/types";
 
 /**
  * משימה 2.18 — תוסף נגישות פנימי (ללא סקריפט overlay של צד שלישי, §11).
@@ -45,18 +51,33 @@ import {
 
 type OptionDef = {
   key: A11yToggleKey;
-  label: string;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
 };
 
+/** סדר האפשרויות בפאנל; התוויות באות מהמילון (`widget.options`) לפי השפה. */
 const OPTIONS: OptionDef[] = [
-  { key: "highContrast", label: "ניגודיות גבוהה", icon: Contrast },
-  { key: "grayscale", label: "גווני אפור", icon: Palette },
-  { key: "highlightLinks", label: "הדגשת קישורים", icon: LinkIcon },
-  { key: "readableFont", label: "גופן קריא", icon: Type },
-  { key: "stopMotion", label: "עצירת אנימציות", icon: Pause },
-  { key: "largeCursor", label: "סמן עכבר מוגדל", icon: MousePointer2 },
+  { key: "highContrast", icon: Contrast },
+  { key: "grayscale", icon: Palette },
+  { key: "highlightLinks", icon: LinkIcon },
+  { key: "readableFont", icon: Type },
+  { key: "stopMotion", icon: Pause },
+  { key: "largeCursor", icon: MousePointer2 },
 ];
+
+const DICTIONARIES: Record<Lang, WidgetDict> = { ar: ar.widget, he: he.widget };
+
+/**
+ * שפת התוסף (משימה 25.17). ב-root layout הוא מחוץ ל-PublicI18nShell, לכן קורא את החנות הגלובלית
+ * ישירות. בנתיב שאינו ציבורי (ניהול, התחברות, חתימה) הוא תמיד עברית, גם ב-SSR לפני ההידרציה
+ * (אז החנות מחזירה את ברירת המחדל ערבית, ולכן הבדיקה לפי הנתיב נעשית כאן ולא רק בחנות).
+ * `pathname` הוא `null` מחוץ ל-App Router (בדיקות) — אז נשענים על החנות בלבד.
+ */
+function useWidgetLang(): Lang {
+  const storeLang = useLanguage();
+  const pathname = usePathname();
+  if (pathname !== null && !isPublicI18nPath(pathname)) return NON_PUBLIC_LANG;
+  return storeLang;
+}
 
 /**
  * טבעת פוקוס (WCAG 2.4.7 / 1.4.11). חשוב: ב-Tailwind v4 `outline-none` קובע
@@ -109,6 +130,9 @@ function AccessibilitySymbol(props: SVGProps<SVGSVGElement>) {
 }
 
 export function AccessibilityWidget() {
+  const lang = useWidgetLang();
+  const dict = DICTIONARIES[lang];
+  const attrs = langAttrs(lang);
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState<A11yPrefs>(DEFAULT_A11Y_PREFS);
   const [motionReloadNote, setMotionReloadNote] = useState(false);
@@ -148,8 +172,8 @@ export function AccessibilityWidget() {
       <Dialog.Trigger asChild>
         <button
           type="button"
-          aria-label="פתיחת תפריט נגישות"
-          title="תפריט נגישות"
+          aria-label={dict.trigger.label}
+          title={dict.trigger.title}
           data-a11y-trigger=""
           className={`fixed bottom-5 start-5 z-50 flex size-12 items-center justify-center rounded-full border-2 border-gold bg-ink text-gold shadow-lg shadow-black/30 hover:bg-ink-elevated ${TRIGGER_FOCUS_RING}`}
         >
@@ -159,20 +183,21 @@ export function AccessibilityWidget() {
 
       <Dialog.Portal>
         <Dialog.Content
-          dir="rtl"
+          lang={lang}
+          dir={attrs.dir}
           data-a11y-panel=""
           className="fixed start-3 end-3 bottom-3 z-60 flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-y-auto rounded-lg border border-gold-antique bg-ink-raised text-champagne shadow-lift motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=open]:slide-in-from-bottom-2 sm:end-auto sm:start-5 sm:bottom-20 sm:w-96 sm:max-h-[calc(100dvh-6.5rem)]"
         >
           <div className="flex items-start justify-between gap-4 p-5 pbe-3">
             <div className="flex flex-col gap-2">
-              <Dialog.Title className="font-heading text-h3 text-gold-pale">התאמות נגישות</Dialog.Title>
+              <Dialog.Title className="font-heading text-h3 text-gold-pale">{dict.panelTitle}</Dialog.Title>
               <span aria-hidden="true" className="rule-gilded" />
               <Dialog.Description className="text-caption text-champagne-muted">
-                ההגדרות נשמרות בדפדפן הזה בלבד ואפשר לאפס אותן בכל רגע.
+                {dict.panelDescription}
               </Dialog.Description>
             </div>
             <Dialog.Close
-              aria-label="סגירת תפריט הנגישות"
+              aria-label={dict.closeLabel}
               className={`-me-2 flex size-11 shrink-0 items-center justify-center rounded-full text-champagne hover:bg-ink-elevated ${FOCUS_RING}`}
             >
               <X aria-hidden="true" className="size-5" />
@@ -182,12 +207,12 @@ export function AccessibilityWidget() {
           <div className="flex flex-col gap-5 px-5 pbe-5">
             <div role="group" aria-labelledby={textGroupId} className="flex flex-col gap-2">
               <span id={textGroupId} className="text-body font-semibold text-champagne">
-                גודל טקסט
+                {dict.textSize}
               </span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  aria-label="הקטנת הטקסט"
+                  aria-label={dict.decreaseText}
                   aria-disabled={atMin}
                   onClick={() => !atMin && setTextScale(prefs.textScale - 1)}
                   className={STEPPER}
@@ -195,11 +220,11 @@ export function AccessibilityWidget() {
                   <Minus aria-hidden="true" className="size-5" />
                 </button>
                 <p role="status" className="flex-1 text-center text-body tabular-nums text-champagne">
-                  {percent === 100 ? "רגיל (100%)" : `${percent}%`}
+                  {percent === 100 ? dict.normalText : `${percent}%`}
                 </p>
                 <button
                   type="button"
-                  aria-label="הגדלת הטקסט"
+                  aria-label={dict.increaseText}
                   aria-disabled={atMax}
                   onClick={() => !atMax && setTextScale(prefs.textScale + 1)}
                   className={STEPPER}
@@ -209,8 +234,8 @@ export function AccessibilityWidget() {
               </div>
             </div>
 
-            <ul aria-label="אפשרויות תצוגה" className="flex flex-col gap-2">
-              {OPTIONS.map(({ key, label, icon: Icon }) => (
+            <ul aria-label={dict.optionsGroupLabel} className="flex flex-col gap-2">
+              {OPTIONS.map(({ key, icon: Icon }) => (
                 <li key={key}>
                   <Toggle.Root
                     pressed={prefs[key]}
@@ -219,7 +244,7 @@ export function AccessibilityWidget() {
                     className={`flex min-h-12 w-full items-center gap-3 rounded-lg border border-gold-antique bg-ink px-4 py-2 text-start text-body text-champagne hover:border-gold data-[state=on]:border-gold data-[state=on]:bg-ink-elevated ${FOCUS_RING}`}
                   >
                     <Icon aria-hidden="true" className="size-5 shrink-0 text-gold" />
-                    <span className="flex-1">{label}</span>
+                    <span className="flex-1">{dict.options[key]}</span>
                     <span
                       aria-hidden="true"
                       className={`flex size-6 shrink-0 items-center justify-center rounded-full border ${
@@ -235,12 +260,12 @@ export function AccessibilityWidget() {
 
             {motionReloadNote ? (
               <p role="status" className="text-caption text-champagne-muted">
-                האנימציות יחזרו לפעול רק לאחר רענון הדף.
+                {dict.motionReloadNote}
               </p>
             ) : null}
             {storageFailed ? (
               <p role="status" className="text-caption text-champagne-muted">
-                הדפדפן חוסם שמירה מקומית — ההגדרות יחולו רק עד סגירת הדף.
+                {dict.storageFailed}
               </p>
             ) : null}
 
@@ -252,14 +277,14 @@ export function AccessibilityWidget() {
                 className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-body text-gold-pale hover:text-gold-light ${FOCUS_RING}`}
               >
                 <RotateCcw aria-hidden="true" className="size-4" />
-                איפוס הגדרות
+                {dict.reset}
               </button>
               <Link
                 href="/accessibility"
                 onClick={() => setOpen(false)}
                 className={`inline-flex min-h-11 items-center px-2 text-body text-gold-pale underline underline-offset-4 hover:text-gold-light ${FOCUS_RING}`}
               >
-                הצהרת הנגישות
+                {dict.statementLink}
               </Link>
             </div>
           </div>

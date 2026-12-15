@@ -7,15 +7,23 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  validateContactForm,
+  validateContactFormCodes,
   isContactFormValid,
   CONTACT_NAME_MAX_LENGTH,
   CONTACT_NOTE_MAX_LENGTH,
-  type ContactFormErrors,
+  CONTACT_TREATMENT_MAX_LENGTH,
+  type ContactFormErrorCodes,
   type ContactFormValues,
+  type ContactValidationCode,
 } from "@/lib/validations/contact";
 import { submitContactForm } from "@/lib/actions/contact";
-import { TREATMENT_MENU } from "@/lib/landing/treatment-menu";
+import type { ContactSubmitErrorCode } from "@/lib/actions/contact";
+import { formatMessage } from "@/lib/i18n/format";
+import { getLocalizedMenu } from "@/lib/i18n/treatment-menu";
+import { useLanguage } from "@/lib/i18n/use-language";
+import { contactAr } from "@/lib/i18n/ar/contact";
+import { contactHe } from "@/lib/i18n/he/contact";
+import type { ContactDict, Lang } from "@/lib/i18n/types";
 import { CLINIC_WHATSAPP_URL } from "@/lib/whatsapp/template-definitions";
 
 export type ContactFormTreatmentOption = {
@@ -31,12 +39,24 @@ type ContactFormSectionProps = {
   treatments?: ContactFormTreatmentOption[];
 };
 
+/** שגיאת שליחה כפי שהתקבלה מהשרת (או חריג בצד הלקוח, ללא קוד/הודעה). */
+type SubmitErrorState = {
+  code?: ContactSubmitErrorCode;
+  /** הודעת השרת (עברית). משמשת רק כגיבוי להחזרה בלי `code`, ורק בעברית. */
+  message?: string;
+};
+
 const INITIAL_VALUES: ContactFormValues = {
   name: "",
   phone: "",
   treatmentId: "",
   note: "",
   website: "",
+};
+
+const CONTACT: Record<Lang, ContactDict> = {
+  ar: contactAr,
+  he: contactHe,
 };
 
 /*
@@ -60,6 +80,42 @@ const LABEL_CLASS =
 // טקסט שגיאת שדה: 14px (caption), error-light על ink-raised 6.72:1.
 const FIELD_ERROR_CLASS = "text-caption text-error-light";
 
+/** הודעת ולידציה לשדה לפי קוד, בשפה הפעילה. */
+function validationMessage(code: ContactValidationCode, copy: ContactDict): string {
+  const e = copy.errors;
+  switch (code) {
+    case "name_required":
+      return e.nameRequired;
+    case "name_too_long":
+      return formatMessage(e.nameTooLong, { max: CONTACT_NAME_MAX_LENGTH });
+    case "phone_required":
+      return e.phoneRequired;
+    case "phone_invalid":
+      return e.phoneInvalid;
+    case "treatment_too_long":
+      return formatMessage(e.treatmentTooLong, { max: CONTACT_TREATMENT_MAX_LENGTH });
+    case "note_too_long":
+      return formatMessage(e.noteTooLong, { max: CONTACT_NOTE_MAX_LENGTH });
+  }
+}
+
+/**
+ * הודעת כשל שליחה בשפה הפעילה. המיפוי לפי `code` מהשרת. בלי קוד (חריג בלקוח) — הודעה כללית.
+ * הודעת השרת העברית מוצגת רק בעברית ורק כגיבוי לתשובה בלי קוד.
+ */
+function submitErrorMessage(error: SubmitErrorState, lang: Lang, copy: ContactDict): string {
+  switch (error.code) {
+    case "validation":
+      return copy.errors.formValidation;
+    case "rate_limited":
+      return copy.errors.rateLimited;
+    case "send_failed":
+      return copy.errors.sendFailed;
+    default:
+      return lang === "he" && error.message ? error.message : copy.errors.genericError;
+  }
+}
+
 /**
  * סקשן "טופס השארת פרטים" בדף הנחיתה (משימה 2.6+2.7).
  * ולידציה בצד לקוח כקו הגנה ראשון: שם וטלפון חובה, טלפון בפורמט ישראלי.
@@ -67,6 +123,10 @@ const FIELD_ERROR_CLASS = "text-caption text-error-light";
  * בהודעת WhatsApp בלבד; הטופס אינו שומר רשומה במערכת.
  * הולידציה חוזרת גם בצד השרת — אין לסמוך על ולידציית הדפדפן בלבד.
  * בכשל עם `fallback` מוצג קישור לפנייה ישירה ב-WhatsApp של המרפאה.
+ *
+ * משימה 25.10 — דו-לשוניות: כל הטקסטים מה-namespace `contact` (ערבית ברירת מחדל, עברית).
+ * השגיאות נשמרות כקודים (לא מחרוזות) ומתורגמות בזמן הרינדור, כך שהחלפת שפה מעדכנת גם הודעה קיימת.
+ * ערכי האפשרויות של "טיפול מבוקש" נשארים שמות הטיפולים העבריים המקוריים; `value="other"` ללא שינוי.
  *
  * משימה 2.15 — יישום כיוון העיצוב "אטלייה נואר ושמפניה" (2.11):
  * - רצועת ink בין "אודות" (ink-raised) ל"פרטי קשר" (ink + קו שיער עליון).
@@ -80,10 +140,14 @@ const FIELD_ERROR_CLASS = "text-caption text-error-light";
  * - מאפייני data-contact-form* הם עוגנים יציבים לאנימציה ב-2.16 (אין אנימציה כאן).
  */
 export function ContactFormSection({ treatments }: ContactFormSectionProps) {
+  const lang = useLanguage();
+  const copy = CONTACT[lang];
+  const menu = getLocalizedMenu(lang);
+
   const [values, setValues] = useState<ContactFormValues>(INITIAL_VALUES);
-  const [errors, setErrors] = useState<ContactFormErrors>({});
+  const [errorCodes, setErrorCodes] = useState<ContactFormErrorCodes>({});
   const [submitted, setSubmitted] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<SubmitErrorState | null>(null);
   const [submitFallback, setSubmitFallback] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -92,13 +156,18 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
   const treatmentId = useId();
   const noteId = useId();
 
+  const fieldError = (field: keyof ContactFormErrorCodes): string | undefined => {
+    const code = errorCodes[field];
+    return code ? validationMessage(code, copy) : undefined;
+  };
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const validationErrors = validateContactForm(values);
-    setErrors(validationErrors);
+    const codes = validateContactFormCodes(values);
+    setErrorCodes(codes);
 
-    if (!isContactFormValid(validationErrors)) {
+    if (!isContactFormValid(codes)) {
       setSubmitted(false);
       return;
     }
@@ -112,21 +181,23 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
 
       if (!result.ok) {
         setSubmitted(false);
-        setSubmitError(result.message);
+        setSubmitError({ code: result.code, message: result.message });
         setSubmitFallback(result.fallback === true);
         return;
       }
 
       setSubmitted(true);
       setValues(INITIAL_VALUES);
-      setErrors({});
+      setErrorCodes({});
     } catch {
       setSubmitted(false);
-      setSubmitError("אירעה שגיאה בשליחת הפרטים. נא לנסות שוב מאוחר יותר.");
+      setSubmitError({});
     } finally {
       setIsSubmitting(false);
     }
   }
+
+  const submitErrorText = submitError ? submitErrorMessage(submitError, lang, copy) : null;
 
   return (
     <section
@@ -154,13 +225,13 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               id="contact-form-heading"
               className="measure-heading font-heading text-h2 font-medium text-gold-pale"
             >
-              השאירו פרטים ונחזור אליכן
+              {copy.heading}
             </h2>
             <span aria-hidden="true" className="rule-gilded" />
           </header>
           {/* champagne-muted על ink 9.07:1 */}
           <p data-reveal="text" className="measure-prose text-lead text-champagne-muted">
-            מלאו את הפרטים ונציגה מהצוות שלנו תיצור איתכן קשר בהקדם
+            {copy.intro}
           </p>
         </div>
 
@@ -173,7 +244,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
         >
           <div data-contact-form-field className="flex min-w-0 flex-col gap-2.5">
             <Label htmlFor={nameId} className={LABEL_CLASS}>
-              שם מלא <span className="text-error-light">*</span>
+              {copy.form.nameLabel} <span className="text-error-light">*</span>
             </Label>
             <Input
               id={nameId}
@@ -183,24 +254,24 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               value={values.name}
               maxLength={CONTACT_NAME_MAX_LENGTH}
               aria-required="true"
-              aria-invalid={Boolean(errors.name)}
-              aria-describedby={errors.name ? `${nameId}-error` : undefined}
+              aria-invalid={Boolean(errorCodes.name)}
+              aria-describedby={errorCodes.name ? `${nameId}-error` : undefined}
               onChange={(event) =>
                 setValues((prev) => ({ ...prev, name: event.target.value }))
               }
               className={`h-12 ${FIELD_CLASS}`}
-              placeholder="לדוגמה: דנה כהן"
+              placeholder={copy.form.namePlaceholder}
             />
-            {errors.name && (
+            {errorCodes.name && (
               <p id={`${nameId}-error`} className={FIELD_ERROR_CLASS}>
-                {errors.name}
+                {fieldError("name")}
               </p>
             )}
           </div>
 
           <div data-contact-form-field className="flex min-w-0 flex-col gap-2.5">
             <Label htmlFor={phoneId} className={LABEL_CLASS}>
-              טלפון <span className="text-error-light">*</span>
+              {copy.form.phoneLabel} <span className="text-error-light">*</span>
             </Label>
             {/* המספר עצמו LTR (ספרות ומקפים), מיושר לקצה (ימין) כדי להתיישר עם שאר השדות ב-RTL */}
             <Input
@@ -212,24 +283,24 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               dir="ltr"
               value={values.phone}
               aria-required="true"
-              aria-invalid={Boolean(errors.phone)}
-              aria-describedby={errors.phone ? `${phoneId}-error` : undefined}
+              aria-invalid={Boolean(errorCodes.phone)}
+              aria-describedby={errorCodes.phone ? `${phoneId}-error` : undefined}
               onChange={(event) =>
                 setValues((prev) => ({ ...prev, phone: event.target.value }))
               }
               className={`h-12 text-end tabular-nums ${FIELD_CLASS}`}
-              placeholder="050-1234567"
+              placeholder={copy.form.phonePlaceholder}
             />
-            {errors.phone && (
+            {errorCodes.phone && (
               <p id={`${phoneId}-error`} className={FIELD_ERROR_CLASS}>
-                {errors.phone}
+                {fieldError("phone")}
               </p>
             )}
           </div>
 
           <div data-contact-form-field className="flex min-w-0 flex-col gap-2.5 sm:col-span-2">
             <Label htmlFor={treatmentId} className={LABEL_CLASS}>
-              טיפול מבוקש
+              {copy.form.treatmentLabel}
             </Label>
             <div className="relative">
               <select
@@ -245,9 +316,10 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                 className={`h-12 w-full min-w-0 appearance-none border pe-11 outline-none transition-colors [&>optgroup]:bg-ink-elevated [&>optgroup]:font-semibold [&>optgroup]:text-gold [&_option]:bg-ink-elevated [&_option]:font-normal [&_option]:text-champagne ${FIELD_CLASS}`}
               >
                 {/* האפשרויות נטענות מתפריט השירותים הסטטי (TREATMENT_MENU), מקובצות לפי קטגוריה.
-                    הערך הוא שם הטיפול (לא מזהה DB); הוא נשלח לבעלים בהודעת WhatsApp בצד השרת. */}
-                <option value="">בחרו טיפול (אופציונלי)</option>
-                {TREATMENT_MENU.map((category) => (
+                    הערך הוא שם הטיפול בעברית המקורית (לא מזהה DB, לא מתורגם); הוא נשלח לבעלים בהודעת WhatsApp.
+                    כותרות הקטגוריות (optgroup) מתורגמות לפי השפה. */}
+                <option value="">{copy.form.treatmentPlaceholder}</option>
+                {menu.map((category) => (
                   <optgroup key={category.id} label={category.title}>
                     {category.items.map((item) => (
                       <option key={item.name} value={item.name}>
@@ -256,7 +328,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                     ))}
                   </optgroup>
                 ))}
-                <option value="other">אחר (נא פרטו בהערה)</option>
+                <option value="other">{copy.form.treatmentOther}</option>
               </select>
               {/* חץ זהב בצד הסיום (שמאל ב-RTL); gold על ink-elevated 7.25:1 */}
               <ChevronDown
@@ -264,34 +336,34 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                 className="pointer-events-none absolute inset-y-0 end-4 my-auto size-4 text-gold"
               />
             </div>
-            {errors.treatmentId && (
+            {errorCodes.treatmentId && (
               <p id={`${treatmentId}-error`} className={FIELD_ERROR_CLASS}>
-                {errors.treatmentId}
+                {fieldError("treatmentId")}
               </p>
             )}
           </div>
 
           <div data-contact-form-field className="flex min-w-0 flex-col gap-2.5 sm:col-span-2">
             <Label htmlFor={noteId} className={LABEL_CLASS}>
-              הערה
+              {copy.form.noteLabel}
             </Label>
             <Textarea
               id={noteId}
               name="note"
               value={values.note}
               maxLength={CONTACT_NOTE_MAX_LENGTH}
-              aria-invalid={Boolean(errors.note)}
-              aria-describedby={errors.note ? `${noteId}-error` : undefined}
+              aria-invalid={Boolean(errorCodes.note)}
+              aria-describedby={errorCodes.note ? `${noteId}-error` : undefined}
               onChange={(event) =>
                 setValues((prev) => ({ ...prev, note: event.target.value }))
               }
               className={`min-h-28 py-3 leading-(--type-body-leading) ${FIELD_CLASS}`}
-              placeholder="יש לנו משהו שחשוב שנדע? נשמח לשמוע"
+              placeholder={copy.form.notePlaceholder}
               rows={3}
             />
-            {errors.note && (
+            {errorCodes.note && (
               <p id={`${noteId}-error`} className={FIELD_ERROR_CLASS}>
-                {errors.note}
+                {fieldError("note")}
               </p>
             )}
           </div>
@@ -304,11 +376,11 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
             >
               {/* success-light על (success/10 מעל ink-raised) 9.84:1 */}
               <CircleCheck aria-hidden="true" className="mt-1 size-5 shrink-0" />
-              <span>הפרטים נשלחו בהצלחה! ניצור איתך קשר בהקדם.</span>
+              <span>{copy.form.success}</span>
             </p>
           )}
 
-          {submitError && (
+          {submitErrorText !== null && (
             <p
               role="alert"
               data-contact-form-status="error"
@@ -317,7 +389,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
               {/* error-light על (error/10 מעל ink-raised) 6.38:1 */}
               <CircleAlert aria-hidden="true" className="mt-1 size-5 shrink-0" />
               <span className="flex min-w-0 flex-col items-start gap-2">
-                <span>{submitError}</span>
+                <span>{submitErrorText}</span>
                 {submitFallback && (
                   <a
                     href={CLINIC_WHATSAPP_URL}
@@ -326,7 +398,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                     data-contact-form-fallback
                     className="inline-flex min-h-11 items-center font-medium text-gold-pale underline underline-offset-4 decoration-gold-antique hover:text-gold-light focus-visible:rounded-sm focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
                   >
-                    לפנייה ישירה ב-WhatsApp
+                    {copy.form.whatsappFallback}
                   </a>
                 )}
               </span>
@@ -367,7 +439,7 @@ export function ContactFormSection({ treatments }: ContactFormSectionProps) {
                 className="animate-spin motion-reduce:animate-none"
               />
             )}
-            {isSubmitting ? "שולח..." : "שליחת פרטים"}
+            {isSubmitting ? copy.form.submitting : copy.form.submit}
           </Button>
         </form>
       </div>

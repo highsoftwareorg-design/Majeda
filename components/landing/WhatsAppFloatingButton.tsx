@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * כפתור WhatsApp צף.
  * מקשר ל-wa.me של מספר הקליניקה (קישור click-to-chat; אינו דורש את WhatsApp Business
@@ -15,15 +17,26 @@
  * על הרצועות הכהות ה-ink החיצוני נבלע, וה-gold נוגע ברקע: 9.00 (ink) / 8.50 (ink-raised) / 7.94 (charcoal).
  * ring = box-shadow שמורכב עם shadow-lg (רק `--tw-shadow-color` מושפע מ-shadow-black/30); אין `outline-none`,
  * ו-`outline-solid` מפורש.
+ *
+ * משימה 25.6 — Client: תווית ה-`aria-label`/`title` מגיעה מ-`common.whatsappFloatLabel` לפי השפה
+ * הפעילה. מספר הוואטסאפ (wa.me) ללא שינוי.
  */
+
+import { commonAr } from "@/lib/i18n/ar/common";
+import { commonHe } from "@/lib/i18n/he/common";
+import { useDictionary } from "@/lib/i18n/use-language";
+
+const COMMON = { ar: commonAr, he: commonHe };
+
 export function WhatsAppFloatingButton() {
+  const label = useDictionary(COMMON).whatsappFloatLabel;
   return (
     <a
       href="https://wa.me/972507880006"
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="צור קשר בוואטסאפ"
-      title="צור קשר בוואטסאפ"
+      aria-label={label}
+      title={label}
       className="fixed bottom-5 end-5 z-50 flex size-14 items-center justify-center rounded-full bg-whatsapp text-ink shadow-lg shadow-black/30 transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 focus-visible:ring-offset-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
     >
       <svg

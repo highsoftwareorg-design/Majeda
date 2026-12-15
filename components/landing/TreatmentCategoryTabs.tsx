@@ -43,9 +43,14 @@ import {
   type ReactNode,
 } from "react";
 import { Tabs } from "radix-ui";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary } from "@/lib/i18n/use-language";
 import { getTreatmentCategoryIcon } from "@/lib/landing/treatment-category-icons";
 import type { TreatmentMenuCategory } from "@/lib/landing/treatment-menu";
 import { cn } from "@/lib/utils";
+
+const LANDING = { ar: landingAr, he: landingHe };
 
 /** בצד השרת אין DOM: `useLayoutEffect` מזהיר שם, ולכן נופלים ל-`useEffect`. */
 const useIsomorphicLayoutEffect =
@@ -85,6 +90,8 @@ export function TreatmentCategoryTabs({
   children,
   className,
 }: TreatmentCategoryTabsProps) {
+  // משימה 25.8: `aria-label` של שורת הלשוניות מהמילון (לפי השפה הפעילה).
+  const copy = useDictionary(LANDING).treatments;
   const listRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<IndicatorBox | null>(null);
   const hasMountedRef = useRef(false);
@@ -154,7 +161,7 @@ export function TreatmentCategoryTabs({
     >
       <Tabs.List
         ref={listRef}
-        aria-label="קטגוריות טיפולים"
+        aria-label={copy.tabsLabel}
         data-treatment-categories
         className={cn(
           "relative flex h-16 items-stretch gap-1 overflow-x-auto border-b border-hairline-light px-4 pt-2",

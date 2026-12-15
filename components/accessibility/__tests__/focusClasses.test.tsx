@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, within, cleanup } from "@testing-library/react";
+import { screen, within, cleanup } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import fs from "node:fs";
 import path from "node:path";
@@ -47,10 +48,11 @@ describe("hasInvisibleFocusOutline (helper sanity)", () => {
 describe("AccessibilityWidget — focus indicator classes", () => {
   it("every widget control draws a solid 2px gold-light focus outline with offset", async () => {
     const user = userEvent.setup();
-    render(
+    renderWithLang(
       <main dir="rtl" lang="he">
         <AccessibilityWidget />
       </main>,
+      "he",
     );
     const trigger = screen.getByRole("button", { name: "פתיחת תפריט נגישות" });
     await user.click(trigger);
@@ -105,10 +107,11 @@ describe("Tailwind v4 compile — trigger's full class list yields an opaque ink
 
   it("ring-based halo resolves to opaque ink, independent of shadow-black/30; outline stays solid gold-light", async () => {
     const user = userEvent.setup();
-    render(
+    renderWithLang(
       <main dir="rtl" lang="he">
         <AccessibilityWidget />
       </main>,
+      "he",
     );
     const trigger = screen.getByRole("button", { name: "פתיחת תפריט נגישות" });
     await user.click(trigger); // ודא שהמחלקות הן אלה של הכפתור החי (Radix מוסיף data-state בלבד)

@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen, act } from "@testing-library/react";
 import { axe } from "jest-axe";
+import { renderWithLang } from "@/lib/i18n/test-utils";
+
+// משימה 25.6: הבדיקות מאמתות את הנוסח העברי, לכן מרנדרים ב-he (ברירת המחדל כעת ערבית).
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 import fs from "fs";
 import path from "path";
 

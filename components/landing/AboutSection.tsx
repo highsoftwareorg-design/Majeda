@@ -1,5 +1,12 @@
+"use client";
+
 import Image from "next/image";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary } from "@/lib/i18n/use-language";
 import { STOCK_IMAGES } from "@/lib/landing/stock-images";
+
+const LANDING = { ar: landingAr, he: landingHe };
 
 /**
  * סקשן "אודות המרפאה" בדף הנחיתה (משימה 2.5).
@@ -28,6 +35,8 @@ import { STOCK_IMAGES } from "@/lib/landing/stock-images";
  * - הגריד הפך לעמודה אחת (טקסט בלבד, measure-prose, מיושר start לפי כיוון המסמך RTL).
  */
 export function AboutSection() {
+  // משימה 25.6: הטקסטים מהמילון (`lib/i18n/{ar,he}/landing.ts`) לפי השפה הפעילה; ה-SSR = ערבית.
+  const copy = useDictionary(LANDING).about;
   return (
     <section
       id="about"
@@ -45,16 +54,13 @@ export function AboutSection() {
               id="about-heading"
               className="measure-heading font-heading text-h2 font-medium text-charcoal"
             >
-              אודות <em className="italic">המרפאה</em>
+              {copy.headingLead} <em className="italic">{copy.headingEmphasis}</em>
             </h2>
             <span aria-hidden="true" className="rule-gilded" />
           </header>
           {/* charcoal על porcelain: 16.94:1 */}
           <p data-reveal="text" className="measure-prose text-lead text-charcoal">
-            מג&apos;ידה Beauté Center היא מרפאת יופי וטיפוח בוטיקית, המשלבת מקצועיות,
-            טכנולוגיה מתקדמת ויחס אישי חם. הצוות שלנו מלווה כל לקוחה לאורך המסע שלה —
-            מהייעוץ הראשוני ועד לתוצאות הרצויות — תוך שמירה על סטנדרטים גבוהים של
-            בטיחות, היגיינה ושירות.
+            {copy.body}
           </p>
         </div>
 
@@ -66,7 +72,7 @@ export function AboutSection() {
           <div data-landing-parallax className="absolute inset-0">
             <Image
               src={STOCK_IMAGES.productSerumDropper.src}
-              alt={STOCK_IMAGES.productSerumDropper.alt}
+              alt={copy.imageAlt}
               fill
               loading="lazy"
               sizes="(min-width: 1152px) 560px, (min-width: 768px) 45vw, 100vw"

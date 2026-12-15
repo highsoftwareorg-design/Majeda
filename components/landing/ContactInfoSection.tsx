@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * סקשן "פרטי קשר" בדף הנחיתה (משימה 2.8).
  * הכתובת וקישור הניווט ב-Waze הם הפרטים האמיתיים של המרפאה.
@@ -8,6 +10,11 @@
 import type { SVGProps } from "react";
 import { MapPin, Phone } from "lucide-react";
 import { LEGAL_ADDRESS } from "@/lib/legal/facts";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary } from "@/lib/i18n/use-language";
+
+const LANDING = { ar: landingAr, he: landingHe };
 
 /**
  * אייקון רשת חברתית (Instagram) כ-SVG מוטבע,
@@ -25,8 +32,7 @@ function InstagramIcon(props: SVGProps<SVGSVGElement>) {
 
 const SOCIAL_LINKS = [
   {
-    id: "instagram",
-    label: "אינסטגרם",
+    id: "instagram" as const,
     href: "https://instagram.com/majidabcenter",
     Icon: InstagramIcon,
   },
@@ -49,6 +55,9 @@ const SOCIAL_LINKS = [
  * ink על gold (hover רשתות) 9.00 — ללא שינוי.
  */
 export function ContactInfoSection() {
+  // משימה 25.7: התוויות מהמילון (`lib/i18n/{ar,he}/landing.ts`, namespace `contact`) לפי השפה הפעילה;
+  // ה-SSR = ערבית. הטלפון, הכתובת (`LEGAL_ADDRESS`) וה-hrefs נשארים זהים בשתי השפות.
+  const copy = useDictionary(LANDING).contact;
   return (
     <section
       id="contact-info"
@@ -65,7 +74,7 @@ export function ContactInfoSection() {
             id="contact-info-heading"
             className="measure-heading font-heading text-h2 font-medium text-gold-pale"
           >
-            פרטי <em className="italic">קשר</em>
+            {copy.headingLead} <em className="italic">{copy.headingEmphasis}</em>
           </h2>
           <span aria-hidden="true" className="rule-gilded" />
         </header>
@@ -78,7 +87,7 @@ export function ContactInfoSection() {
           >
             <h3 className="flex items-center gap-3 font-heading text-h3 font-bold text-gold-pale">
               <Phone aria-hidden="true" className="size-5 shrink-0 text-gold" />
-              טלפון
+              {copy.phoneHeading}
             </h3>
             <a
               href="tel:+972507880006"
@@ -94,16 +103,16 @@ export function ContactInfoSection() {
           >
             <h3 className="flex items-center gap-3 font-heading text-h3 font-bold text-gold-pale">
               <MapPin aria-hidden="true" className="size-5 shrink-0 text-gold" />
-              כתובת
+              {copy.addressHeading}
             </h3>
-            <p data-reveal="text" className="text-body text-champagne-muted">{LEGAL_ADDRESS}</p>
+            <p data-reveal="text" className="break-words text-body text-champagne-muted">{LEGAL_ADDRESS}</p>
             <a
               href="https://waze.com/ul/hsvbcpfw2h"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-11 items-center self-start text-body text-champagne-muted underline underline-offset-4 transition-colors duration-(--duration-quick) ease-luxe hover:text-gold-pale focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
             >
-              ניווט ב-Waze
+              {copy.wazeLinkLabel}
             </a>
           </div>
 
@@ -112,17 +121,17 @@ export function ContactInfoSection() {
             className="flex min-w-0 flex-col gap-4 border-t border-hairline-dark py-8"
           >
             <h3 className="font-heading text-h3 font-bold text-gold-pale">
-              עקבו אחרינו
+              {copy.socialHeading}
             </h3>
             <div data-social-links className="flex items-center gap-3">
-              {SOCIAL_LINKS.map(({ id, label, href, Icon }) => (
+              {SOCIAL_LINKS.map(({ id, href, Icon }) => (
                 <a
                   key={id}
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={label}
-                  title={label}
+                  aria-label={copy.social[id]}
+                  title={copy.social[id]}
                   className="flex size-11 items-center justify-center rounded-full border border-hairline-dark text-gold transition-colors duration-(--duration-quick) ease-luxe hover:border-gold hover:bg-gold hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
                 >
                   <Icon aria-hidden="true" className="size-5" />

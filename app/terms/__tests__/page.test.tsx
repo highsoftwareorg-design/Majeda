@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import TermsOfUsePage, { metadata } from "@/app/terms/page";
+import { renderWithLang } from "@/lib/i18n/test-utils";
+import { getPageMeta } from "@/lib/i18n/metadata";
 import {
   LEGAL_ADDRESS,
   LEGAL_BUSINESS_ID,
@@ -10,6 +13,9 @@ import {
   LEGAL_CONTACT_PHONE_TEL,
   LEGAL_JURISDICTION_CITY,
 } from "@/lib/legal/facts";
+
+/** משימה 25.12 — הבדיקות הקיימות רצות תחת `he` (הנוסח העברי נשאר ללא שינוי בשלב זה). */
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 
 /** תקנון ותנאי שימוש — דף סטטי (מודל: app/accessibility/page.tsx). משימה 22.17: עודכן לנוסח המקוצר. */
 describe("/terms page", () => {
@@ -23,7 +29,7 @@ describe("/terms page", () => {
     expect(screen.getByRole("main")).toHaveAttribute("dir", "rtl");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("תקנון ותנאי שימוש");
-    expect(metadata.title).toBe("תקנון ותנאי שימוש");
+    expect(metadata.title).toEqual({ absolute: getPageMeta("terms", "ar").title });
   });
 
   it("renders the draft-notice aside", () => {

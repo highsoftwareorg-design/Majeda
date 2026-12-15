@@ -31,6 +31,9 @@
 
 import type { Ref } from "react";
 import { ArrowLeft } from "lucide-react";
+import { landingAr } from "@/lib/i18n/ar/landing";
+import { landingHe } from "@/lib/i18n/he/landing";
+import { useDictionary } from "@/lib/i18n/use-language";
 import { getTreatmentCategoryIcon } from "@/lib/landing/treatment-category-icons";
 import type { TreatmentMenuCategory, TreatmentMenuItem } from "@/lib/landing/treatment-menu";
 import { cn } from "@/lib/utils";
@@ -58,7 +61,11 @@ export interface TreatmentCardProps {
   className?: string;
 }
 
+const LANDING = { ar: landingAr, he: landingHe };
+
 export function TreatmentCard({ item, category, onSelect, ref, className }: TreatmentCardProps) {
+  // משימה 25.8: טקסט הקישור "לפרטים" מהמילון. שם הטיפול והמכשיר אינם מתורגמים.
+  const copy = useDictionary(LANDING).treatments;
   const Icon = getTreatmentCategoryIcon(category.id);
 
   return (
@@ -91,7 +98,7 @@ export function TreatmentCard({ item, category, onSelect, ref, className }: Trea
         </span>
 
         {item.device ? (
-          <bdi className="text-caption font-bold tracking-[0.12em] text-gold-deep uppercase">
+          <bdi className="text-caption font-bold tracking-(--type-label-tracking) text-gold-deep uppercase">
             {item.device}
           </bdi>
         ) : null}
@@ -99,7 +106,7 @@ export function TreatmentCard({ item, category, onSelect, ref, className }: Trea
         <span className="min-w-0 font-heading text-lead font-bold text-charcoal">{item.name}</span>
 
         <span className="mt-auto flex items-center gap-2 text-caption font-bold text-gold-deep">
-          לפרטים
+          {copy.cardLink}
           <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
         </span>
       </button>

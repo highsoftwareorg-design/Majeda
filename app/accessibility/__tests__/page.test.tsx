@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import AccessibilityStatementPage, { metadata } from "@/app/accessibility/page";
 import {
   LEGAL_ACCESS_PHYSICAL_TEXT,
@@ -10,6 +12,9 @@ import {
   LEGAL_CONTACT_PHONE_TEL,
   LEGAL_EFFECTIVE_DATE,
 } from "@/lib/legal/facts";
+
+/** משימה 25.12 — הבדיקות הקיימות רצות תחת `he` (הנוסח העברי נשאר ללא שינוי בשלב זה). */
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 
 /** משימה 2.18 — דף הצהרת הנגישות. */
 describe("/accessibility statement page", () => {
@@ -23,7 +28,8 @@ describe("/accessibility statement page", () => {
     expect(screen.getByRole("main")).toHaveAttribute("dir", "rtl");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("הצהרת נגישות");
-    expect(metadata.title).toBe("הצהרת נגישות");
+    // משימה 25.14: המטא-דאטה בערבית (title.absolute); הכותרת העברית נשארת ב-h1.
+    expect(metadata.title).toEqual({ absolute: "بيان إمكانية الوصول | MAJIDA Beauté Center" });
   });
 
   it("states the standard as a target and requires consultant review (not a compliance claim)", () => {
@@ -78,7 +84,8 @@ describe("/accessibility statement page", () => {
   });
 
   it("keeps the footer link to /accessibility", () => {
-    render(<AccessibilityStatementPage />);
+    // משימה 25.6: ה-Footer מתורגם; הבדיקה מאמתת את התווית העברית ולכן מרונדרת ב-he.
+    renderWithLang(<AccessibilityStatementPage />, "he");
     expect(screen.getByRole("link", { name: "הצהרת נגישות" })).toHaveAttribute("href", "/accessibility");
   });
 });

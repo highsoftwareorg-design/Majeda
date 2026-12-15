@@ -1,16 +1,27 @@
+"use client";
+
 /**
  * Footer של דף הנחיתה (משימה 2.8).
  * קישורים משפטיים: /privacy (מדיניות פרטיות), /accessibility (הצהרת נגישות, 2.18) ו-/terms (תקנון ותנאי שימוש) — כולם קיימים.
+ *
+ * משימה 25.6 — Client: כל הטקסטים (תוויות הקישורים, `aria-label` של ה-nav, זכויות היוצרים) מגיעים
+ * מ-`common` (`lib/i18n/{ar,he}/common.ts`) לפי השפה הפעילה. כתובות ה-href ללא שינוי.
  */
 
 import Link from "next/link";
 import { Logo } from "@/components/brand/Logo";
+import { LanguageSwitch } from "@/components/i18n/LanguageSwitch";
+import { commonAr } from "@/lib/i18n/ar/common";
+import { commonHe } from "@/lib/i18n/he/common";
+import { useDictionary } from "@/lib/i18n/use-language";
+
+const COMMON = { ar: commonAr, he: commonHe };
 
 const LEGAL_LINKS = [
-  { href: "/privacy", label: "מדיניות פרטיות" },
-  { href: "/accessibility", label: "הצהרת נגישות" },
-  { href: "/terms", label: "תקנון" },
-];
+  { href: "/privacy", labelKey: "privacy" },
+  { href: "/accessibility", labelKey: "accessibility" },
+  { href: "/terms", labelKey: "terms" },
+] as const;
 
 /**
  * שנה קבועה (לא `new Date()`) כדי לשמור על יכולת Prerendering סטטי של העמוד
@@ -34,6 +45,7 @@ const CURRENT_YEAR = 2026;
  *   מ-sm ומעלה — pbe-section-tight כמו קודם.
  */
 export function Footer() {
+  const footer = useDictionary(COMMON).footer;
   return (
     <footer
       data-footer
@@ -47,7 +59,7 @@ export function Footer() {
           <span aria-hidden="true" className="rule-gilded" />
         </div>
 
-        <nav aria-label="קישורים משפטיים">
+        <nav aria-label={footer.legalNavLabel}>
           <ul className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-body text-champagne-muted">
             {LEGAL_LINKS.map((link, index) => (
               <li key={link.href} className="flex items-center gap-x-4">
@@ -55,7 +67,7 @@ export function Footer() {
                   href={link.href}
                   className="inline-flex min-h-11 items-center px-1 transition-colors duration-(--duration-quick) ease-luxe hover:text-gold-pale focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-light"
                 >
-                  {link.label}
+                  {footer[link.labelKey]}
                 </Link>
                 {index < LEGAL_LINKS.length - 1 && (
                   <span aria-hidden="true" className="text-gold">
@@ -67,8 +79,11 @@ export function Footer() {
           </ul>
         </nav>
 
+        {/* משימה 25.5: מתג שפה ליד הקישורים המשפטיים */}
+        <LanguageSwitch />
+
         <p className="text-caption text-champagne-muted">
-          <bdi>© {CURRENT_YEAR} MAJIDA Beauté Center</bdi>. כל הזכויות שמורות.
+          <bdi>© {CURRENT_YEAR} MAJIDA Beauté Center</bdi>. {footer.allRightsReserved}.
         </p>
       </div>
     </footer>

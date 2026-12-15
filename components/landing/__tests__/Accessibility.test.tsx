@@ -1,7 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import { renderWithLang } from "@/lib/i18n/test-utils";
+
+// משימה 25.6: הבדיקות מאמתות את הנוסח העברי, לכן מרנדרים ב-he (ברירת המחדל כעת ערבית).
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 
 // 2.17: רכיבי ה-Server שתלויים ב-DB נבדקים עם getTreatments מדומה (נתוני בדיקה מומצאים בלבד).
 const FAKE_TREATMENTS = vi.hoisted(() =>

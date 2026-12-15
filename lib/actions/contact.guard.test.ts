@@ -101,19 +101,19 @@ describe("submitContactForm - honeypot", () => {
 describe("submitContactForm - ולידציה: אין שליחה", () => {
   it("קלט שאינו אובייקט", async () => {
     const result = await submitContactForm(null as unknown as Input);
-    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(result).toEqual({ ok: false, code: "validation", message: VALIDATION_MESSAGE });
     expect(sender).not.toHaveBeenCalled();
   });
 
   it("שדה שאינו מחרוזת", async () => {
     const result = await submitContactForm(validInput({ name: 42 }));
-    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(result).toEqual({ ok: false, code: "validation", message: VALIDATION_MESSAGE });
     expect(sender).not.toHaveBeenCalled();
   });
 
   it("טלפון לא תקין", async () => {
     const result = await submitContactForm(validInput({ phone: "12345" }));
-    expect(result).toEqual({ ok: false, message: VALIDATION_MESSAGE });
+    expect(result).toEqual({ ok: false, code: "validation", message: VALIDATION_MESSAGE });
     expect(sender).not.toHaveBeenCalled();
   });
 
@@ -175,7 +175,7 @@ describe("submitContactForm - שליחה לבעלים", () => {
     async (reason) => {
       sender.mockResolvedValue({ delivered: false, reason });
       const result = await submitContactForm(validInput());
-      expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
+      expect(result).toEqual({ ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true });
     }
   );
 
@@ -188,7 +188,7 @@ describe("submitContactForm - שליחה לבעלים", () => {
     vi.stubEnv("NODE_ENV", "production");
     sender.mockResolvedValue({ delivered: false, reason: "mock_mode" });
     const result = await submitContactForm(validInput());
-    expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
+    expect(result).toEqual({ ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true });
   });
 
   it.each(["development", "test"])("mock_mode ב-%s: ok:true", async (env) => {
@@ -200,7 +200,7 @@ describe("submitContactForm - שליחה לבעלים", () => {
   it("שולח שזורק -> ok:false, לא נזרק, ללא PII בתשובה", async () => {
     sender.mockRejectedValue(new Error(`boom ${FAKE_PHONE}`));
     const result = await submitContactForm(validInput());
-    expect(result).toEqual({ ok: false, message: SEND_FAILED_MESSAGE, fallback: true });
+    expect(result).toEqual({ ok: false, code: "send_failed", message: SEND_FAILED_MESSAGE, fallback: true });
     expect(JSON.stringify(result)).not.toContain(FAKE_PHONE);
   });
 });
@@ -214,7 +214,7 @@ describe("submitContactForm - הגבלת קצב לפי IP", () => {
     expect(sender).toHaveBeenCalledTimes(5);
 
     const blocked = await submitContactForm(validInput());
-    expect(blocked).toEqual({ ok: false, message: RATE_MESSAGE });
+    expect(blocked).toEqual({ ok: false, code: "rate_limited", message: RATE_MESSAGE });
     expect(sender).toHaveBeenCalledTimes(5);
   });
 
@@ -239,5 +239,40 @@ describe("submitContactForm - הגבלת קצב לפי IP", () => {
     for (let i = 0; i < 6; i += 1) {
       expect(await submitContactForm(validInput())).toEqual({ ok: true });
     }
+  });
+});
+
+describe("submitContactForm - קודי כשל (25.9)", () => {
+  it("validation: קלט לא אובייקט, שדה לא מחרוזת, שדה פסול", async () => {
+    for (const input of [null as unknown as Input, validInput({ name: 42 }), validInput({ phone: "1" })]) {
+      const r = await submitContactForm(input);
+      expect(r).toEqual({ ok: false, code: "validation", message: VALIDATION_MESSAGE });
+      expect("fallback" in r).toBe(false);
+    }
+  });
+
+  it("send_failed: כל הסיבות, mock_mode בפרודקשן, וזריקה", async () => {
+    for (const reason of ["daily_cap", "send_failed", "no_recipient"] as const) {
+      sender.mockResolvedValue({ delivered: false, reason });
+      const r = await submitContactForm(validInput());
+      expect(r).toMatchObject({ ok: false, code: "send_failed", fallback: true });
+    }
+    vi.stubEnv("NODE_ENV", "production");
+    sender.mockResolvedValue({ delivered: false, reason: "mock_mode" });
+    expect(await submitContactForm(validInput())).toMatchObject({ ok: false, code: "send_failed" });
+    sender.mockRejectedValue(new Error("boom"));
+    expect(await submitContactForm(validInput())).toMatchObject({ ok: false, code: "send_failed" });
+  });
+
+  it("rate_limited: הבקשה השישית, ללא fallback", async () => {
+    setIp("172.16.9.50");
+    for (let i = 0; i < 5; i += 1) await submitContactForm(validInput());
+    const r = await submitContactForm(validInput());
+    expect(r).toEqual({ ok: false, code: "rate_limited", message: RATE_MESSAGE });
+  });
+
+  it("הצלחה והצלחת honeypot: בדיוק { ok: true } ללא code", async () => {
+    expect(await submitContactForm(validInput())).toStrictEqual({ ok: true });
+    expect(await submitContactForm(validInput({ website: "bot" }))).toStrictEqual({ ok: true });
   });
 });

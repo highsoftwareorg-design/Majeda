@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
+import { renderWithLang } from "@/lib/i18n/test-utils";
+
+// משימה 25.6: הבדיקות מאמתות את הנוסח העברי, לכן מרנדרים ב-he (ברירת המחדל כעת ערבית).
+const render = (ui: ReactElement) => renderWithLang(ui, "he");
 import { Hero } from "@/components/landing/Hero";
 import { HERO_CONTENT, HERO_IMAGE } from "@/lib/landing/hero-content";
 import { STOCK_IMAGES } from "@/lib/landing/stock-images";

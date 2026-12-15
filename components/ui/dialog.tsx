@@ -48,11 +48,14 @@ function DialogContent({
   children,
   showCloseButton = true,
   overlayClassName,
+  closeLabel = "סגירה",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   /** תוספתי: מחלקות נוספות ל-overlay (ברירת מחדל: ללא שינוי). */
   overlayClassName?: string
+  /** תוספתי (משימה 25.8): טקסט כפתור הסגירה (`aria-label` ו-sr-only). ברירת מחדל "סגירה" — ללא שינוי לאדמין. */
+  closeLabel?: string
 }) {
   return (
     <DialogPortal data-slot="dialog-portal">
@@ -69,11 +72,11 @@ function DialogContent({
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
-            aria-label="סגירה"
+            aria-label={closeLabel}
             className="absolute end-2 top-2 flex size-11 items-center justify-center rounded-lg text-taupe transition-colors hover:bg-champagne hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-dark focus-visible:ring-offset-1"
           >
             <X aria-hidden="true" />
-            <span className="sr-only">סגירה</span>
+            <span className="sr-only">{closeLabel}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

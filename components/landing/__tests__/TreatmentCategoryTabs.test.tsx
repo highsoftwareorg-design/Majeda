@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import { renderWithLang } from "@/lib/i18n/test-utils";
 import userEvent from "@testing-library/user-event";
 import { Tabs } from "radix-ui";
 import { TreatmentCategoryTabs } from "@/components/landing/TreatmentCategoryTabs";
@@ -76,14 +77,14 @@ afterEach(() => {
 
 describe("TreatmentCategoryTabs", () => {
   it("renders a labelled tablist with one tab per category", () => {
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const tablist = screen.getByRole("tablist", { name: "קטגוריות טיפולים" });
     expect(tablist).toBeInTheDocument();
     expect(within(tablist).getAllByRole("tab")).toHaveLength(TREATMENT_MENU.length);
   });
 
   it("names each tab by the category title only (the item count is aria-hidden)", () => {
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     for (const category of TREATMENT_MENU) {
       const tab = screen.getByRole("tab", { name: category.title });
       const count = within(tab).getByText(String(category.items.length), { selector: "span" });
@@ -93,7 +94,7 @@ describe("TreatmentCategoryTabs", () => {
 
   it("selects the first tab by default and Tab key lands on the selected tab (roving tabindex)", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const tabs = screen.getAllByRole("tab");
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
     tabs.slice(1).forEach((tab) => expect(tab).toHaveAttribute("aria-selected", "false"));
@@ -107,7 +108,7 @@ describe("TreatmentCategoryTabs", () => {
 
   it("clicking a tab changes the selection and swaps the visible panel", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const second = TREATMENT_MENU[1];
 
     expect(screen.getByTestId(`panel-${TREATMENT_MENU[0].id}`)).toBeVisible();
@@ -124,7 +125,7 @@ describe("TreatmentCategoryTabs", () => {
 
   it("RTL keyboard: ArrowLeft moves to the next tab, ArrowRight to the previous", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const tabs = screen.getAllByRole("tab");
 
     tabs[0].focus();
@@ -144,7 +145,7 @@ describe("TreatmentCategoryTabs", () => {
 
   it("Home and End jump to the first and last tab", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     const tabs = screen.getAllByRole("tab");
 
     tabs[0].focus();
@@ -158,7 +159,7 @@ describe("TreatmentCategoryTabs", () => {
   });
 
   it("every tab's aria-controls points at an existing tabpanel labelled by that tab", () => {
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     // רק הפאנל הפעיל מרונדר בהרכבה זו; לכן עוברים על כל לשונית אחרי בחירתה בנפרד.
     const active = screen.getAllByRole("tab")[0];
     const controls = active.getAttribute("aria-controls");
@@ -171,7 +172,7 @@ describe("TreatmentCategoryTabs", () => {
 
   it("aria-controls resolves to an existing panel for each tab once it is selected", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     for (const category of TREATMENT_MENU) {
       const tab = screen.getByRole("tab", { name: category.title });
       await user.click(tab);
@@ -183,26 +184,26 @@ describe("TreatmentCategoryTabs", () => {
   });
 
   it("the tab row scrolls horizontally (overflow-x-auto) and sets RTL on the root", () => {
-    const { container } = render(<Harness />);
+    const { container } = renderWithLang(<Harness />, "he");
     expect(screen.getByRole("tablist").className).toMatch(/(^|\s)overflow-x-auto(\s|$)/);
     expect(container.querySelector('[dir="rtl"]')).not.toBeNull();
   });
 
   it("tabs meet the 44px touch target class", () => {
-    render(<Harness />);
+    renderWithLang(<Harness />, "he");
     screen.getAllByRole("tab").forEach((tab) => expect(tab.className).toMatch(/(^|\s)min-h-11(\s|$)/));
   });
 
   describe("indicator", () => {
     it("is a single aria-hidden decorative element", () => {
-      const { container } = render(<Harness />);
+      const { container } = renderWithLang(<Harness />, "he");
       const indicators = container.querySelectorAll("[data-treatment-indicator]");
       expect(indicators).toHaveLength(1);
       expect(indicators[0]).toHaveAttribute("aria-hidden", "true");
     });
 
     it("is positioned over the active tab via transform (translateX + scaleX from measurements)", () => {
-      const { container } = render(<Harness />);
+      const { container } = renderWithLang(<Harness />, "he");
       const indicator = container.querySelector<HTMLElement>("[data-treatment-indicator]")!;
       expect(indicator.style.transform).toBe(`translateX(0px) scaleX(${TAB_WIDTH})`);
       expect(indicator.className).toMatch(/(^|\s)opacity-100(\s|$)/);
@@ -210,14 +211,14 @@ describe("TreatmentCategoryTabs", () => {
 
     it("moves to the newly active tab on selection", async () => {
       const user = userEvent.setup();
-      const { container } = render(<Harness />);
+      const { container } = renderWithLang(<Harness />, "he");
       await user.click(screen.getByRole("tab", { name: TREATMENT_MENU[2].title }));
       const indicator = container.querySelector<HTMLElement>("[data-treatment-indicator]")!;
       expect(indicator.style.transform).toBe(`translateX(${2 * TAB_WIDTH}px) scaleX(${TAB_WIDTH})`);
     });
 
     it("has a transition normally and none under motion-reduce, with no inline transition", () => {
-      const { container } = render(<Harness />);
+      const { container } = renderWithLang(<Harness />, "he");
       const indicator = container.querySelector<HTMLElement>("[data-treatment-indicator]")!;
       expect(indicator.className).toMatch(/(^|\s)transition-transform(\s|$)/);
       expect(indicator.className).toMatch(/motion-reduce:transition-none/);
@@ -227,13 +228,13 @@ describe("TreatmentCategoryTabs", () => {
 
   describe("scrolling the active tab into view", () => {
     it("does not scroll on the first render", () => {
-      render(<Harness />);
+      renderWithLang(<Harness />, "he");
       expect(scrollIntoViewMock).not.toHaveBeenCalled();
     });
 
     it("scrolls smoothly after a selection change by default", async () => {
       const user = userEvent.setup();
-      render(<Harness />);
+      renderWithLang(<Harness />, "he");
       await user.click(screen.getByRole("tab", { name: TREATMENT_MENU[1].title }));
       expect(scrollIntoViewMock).toHaveBeenCalledWith(
         expect.objectContaining({ behavior: "smooth", inline: "center", block: "nearest" }),
@@ -243,7 +244,7 @@ describe("TreatmentCategoryTabs", () => {
     it("uses behavior auto (instant) when prefers-reduced-motion is set", async () => {
       mockMatchMedia(true);
       const user = userEvent.setup();
-      render(<Harness />);
+      renderWithLang(<Harness />, "he");
       await user.click(screen.getByRole("tab", { name: TREATMENT_MENU[1].title }));
       expect(scrollIntoViewMock).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
       expect(scrollIntoViewMock).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
