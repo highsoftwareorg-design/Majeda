@@ -54,6 +54,10 @@ export function isQuietHour(date: Date, settings: QuietHoursSettings = DEFAULT_S
  * TODO: Use precise Zmanim API or Hebcal for exact havdalah time.
  */
 export function isShabbat(date: Date): boolean {
+  // החלטת הבעלים (2026-12-20): המרפאה פעילה בשבת, ולכן חסימת השבת כבויה כברירת מחדל.
+  // להחזרת החסימה: BLOCK_SHABBAT=true (משתנה סביבה). הבדיקות מפעילות אותו ב-vitest.setup.ts.
+  if (process.env.BLOCK_SHABBAT !== 'true') return false;
+
   const { day, hour } = israelWallClock(date); // day: 0=Sun, 5=Fri, 6=Sat
 
   // Friday from 18:00

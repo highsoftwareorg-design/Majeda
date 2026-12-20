@@ -8,7 +8,7 @@
  * הרצה: `npx vitest run lib/whatsapp/__tests__/quiet-hours.test.ts`
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { fromZonedTime } from "date-fns-tz";
 import { isQuietHour, isShabbat, nextAllowedSendTime } from "@/lib/whatsapp/quiet-hours";
 
@@ -165,5 +165,32 @@ describe("nextAllowedSendTime", () => {
 
     const expectedSunday8am = israelDate(2026, 11, 8, 8);
     expect(result.getTime()).toBe(expectedSunday8am.getTime());
+  });
+});
+
+describe("isShabbat — חסימת שבת כבויה (ברירת מחדל בייצור)", () => {
+  const saturdayNoon = new Date("2026-12-19T10:00:00Z"); // שבת 12:00 בישראל
+  const fridayEvening = new Date("2026-12-18T17:00:00Z"); // שישי 19:00 בישראל
+
+  afterEach(() => {
+    process.env.BLOCK_SHABBAT = "true";
+  });
+
+  it("כשהמשתנה אינו 'true' — שבת ושישי בערב אינם חסומים", () => {
+    delete process.env.BLOCK_SHABBAT;
+    expect(isShabbat(saturdayNoon)).toBe(false);
+    expect(isShabbat(fridayEvening)).toBe(false);
+  });
+
+  it("שעות שקט עדיין חלות בשבת כשהחסימה כבויה", () => {
+    delete process.env.BLOCK_SHABBAT;
+    const saturdayNight = new Date("2026-12-19T20:00:00Z"); // 22:00 בישראל
+    expect(isQuietHour(saturdayNight)).toBe(true);
+    expect(isQuietHour(saturdayNoon)).toBe(false);
+  });
+
+  it("כשהמשתנה 'true' — חסימת השבת פעילה", () => {
+    process.env.BLOCK_SHABBAT = "true";
+    expect(isShabbat(saturdayNoon)).toBe(true);
   });
 });
