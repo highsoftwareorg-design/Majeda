@@ -79,8 +79,8 @@ export const PENDING_REASON_TEXT: Record<PendingReasonCode, string> = {
   next_run: 'תישלח בריצה הקרובה',
   deferred_quiet_hours: 'נדחה ל-08:00 (מחוץ לשעות שליחה)',
   deferred_shabbat: 'נדחה לאחר השבת',
-  moved_earlier: 'הוקדמה לשעת שליחה מותרת (שעות שקט/שבת)',
-  moved_later: 'נדחתה לשעת שליחה מותרת (שעות שקט/שבת)',
+  moved_earlier: 'הוקדמה לשעת שליחה מותרת (שעות שקט)',
+  moved_later: 'נדחתה לשעת שליחה מותרת (שעות שקט)',
   too_early_in_day: 'לא תישלח – מוקדם מדי ביום (תזכורת 3 שעות נשלחת רק באותו יום; תזכורת 24 שעות ואישור התור נשלחים)',
   earliness_cap: 'לא תישלח – אין שעת שליחה מותרת בתוך 48 שעות לפני התור',
   immediate_outside_hours:
